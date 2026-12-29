@@ -1,4 +1,4 @@
-# TracerCam 0.5.0
+# TracerCam 0.5.1
 
 **[Download TracerCam ZIP](https://github.com/redlinejp/TracerCam/releases/latest/download/TracerCam.zip)** · [All releases](https://github.com/redlinejp/TracerCam/releases) · [Build from source](BUILD.md)
 
@@ -12,13 +12,23 @@ Fire at a distant target. The camera tracks your shot in the background, opens t
 
 ## Settings
 
-Open **Options → TracerCam**. If you use Flightview, **Options → Flightview → TracerCam** opens the same settings. Changes saved in one place carry over to the other.
+Open **Options → TracerCam**. With Flightview 0.4.6 installed, open **Options → Flightview → TracerCam**. The camera keeps its own settings in either setup.
 
-- **Camera** controls startup mode, starting angle, PIP or full screen, cockpit pod visibility, window size, launch preview length and shortcuts.
+- **Camera** controls startup mode, starting angle, PIP or full screen, cockpit pod visibility, window size, launch preview length and feedback.
 - **Events** controls the Auto PIP window. Choose **Impact only** or **Launch and impact**. Toggle guns and cannons, missiles and rockets, bombs, nuclear weapons and objectives independently. All five switches start on.
 - **Save settings** applies changes. **Back** discards unsaved edits. **Reset defaults** lets you review the defaults before saving. A change to Start mode takes effect on your next aircraft.
 - **Use Flightview grid** is available inside the Flightview layout editor. Save the camera settings, position the window, then choose **Save layout** in Flightview. TracerCam fits the complete 3:2 picture inside the panel. With the grid off, the default width is 20% of the screen. Height is capped at 40%.
-- To change a shortcut, select it and press a key combination. Backspace cancels capture. The editor checks for conflicts with TracerCam and Flightview keyboard shortcuts. Check other game and mod bindings separately.
+
+### Rebind buttons
+
+Open **Options → TracerCam → Controls** or, with Flightview installed, **Options → Flightview → Controls → TracerCam**. You can also open Controls from the camera settings. All six commands in the table below are rebindable. Saving controls leaves pending camera and event edits intact.
+
+Each action accepts **Keyboard or mouse** plus two **Gamepad or joystick** buttons. To use both an Xbox controller and a flight stick, select slot **1** and press the Xbox button you want, then select slot **2** and press the stick button. Either slot accepts either device. The numbers identify alternatives for the action, independent of USB port or connection order.
+
+- Use a device assigned to your pilot in Nuclear Option. Select a digital button the game recognizes. Set axes, triggers reported as axes, calibration and native flight actions in the game's own Controls menu.
+- Press **Esc** or wait 12 seconds to cancel capture. **Clear** removes one slot. **Reset defaults** previews this page's original bindings. **Revert changes** discards edits. Choose **Save controls** before switching pages. Other settings have separate Save buttons.
+- The editor checks for duplicate shortcuts across Flightview, AceTargeting and TracerCam. A warning about a native control means both actions could run. Check other mods separately. Changing shortcuts leaves the game's bindings alone.
+- If you see **Check device**, reconnect the controller or select the slot and press a button on the replacement. When no persistent device ID is available, the model must be unique. Two indistinguishable devices cannot share this fallback.
 
 ## When the PIP window opens
 
@@ -69,6 +79,6 @@ To remove TracerCam, disable and uninstall it through your manager or remove the
 
 [Plugin source](src/) · [Build instructions](BUILD.md)
 
-This mod can be installed on its own. The five standalone plugins passed offline loader checks individually and together on Nuclear Option 0.35.4. Combined gameplay, multiplayer and Steam Deck operation remain unverified for this set.
+This mod can be installed on its own. The five standalone plugins passed offline loader checks individually and together on Nuclear Option 0.35.4. Controls were checked offline using simulated controller inputs. Physical controllers, gameplay and Steam Deck operation still need in-game verification.
 
 Other Nuclear Option mods — [CI-22B](https://github.com/redlinejp/CI-22B) · [GP-06-Crossfire](https://github.com/redlinejp/GP-06-Crossfire) · [Flightview](https://github.com/redlinejp/Flightview) · [AceTargeting](https://github.com/redlinejp/AceTargeting)

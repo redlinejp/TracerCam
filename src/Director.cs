@@ -6,13 +6,13 @@ using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
 
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.5.1.0")]
 [assembly: AssemblyCompany("redline_jp")]
 [assembly: AssemblyProduct("TracerCam")]
 
 namespace TracerCam
 {
-    [BepInPlugin(Id, "TracerCam", "0.5.0")]
+    [BepInPlugin(Id, "TracerCam", "0.5.1")]
     public sealed partial class Director : BaseUnityPlugin
     {
         const string Id="redlinejp.tracercam";
@@ -33,7 +33,8 @@ namespace TracerCam
         float started, next, noteUntil;
         string note;
         bool shown;
-        ConfigEntry<KeyboardShortcut> cycle, view, speed, cancel, display, cockpitPodKey;
+        internal FlightShortcuts Shortcuts {get;private set;}
+        bool focused=true;
         ConfigEntry<bool> messages, clean;
         ConfigEntry<Mode> startMode;
         ConfigEntry<Angle> initialAngle;
@@ -43,18 +44,11 @@ namespace TracerCam
         int rate;
         float originalSpeed, ownedSpeed;
 
-        ConfigEntry<KeyboardShortcut> Key(string name, KeyCode code, string help)
-        {
-            return Config.Bind("Controls",name,new KeyboardShortcut(code,KeyCode.RightControl),help);
-        }
         void Awake()
         {
             ConfigureInset();
             ConfigureEvents();
-            cycle=Key("Mode",KeyCode.F6,"Cycle Off, Auto, Missiles, Guns and Impacts.");
-            view=Key("Angle",KeyCode.F7,"Chase, side or overhead.");
-            speed=Key("Speed",KeyCode.F8,"Cycle normal, half, quarter and tenth speed.");
-            cancel=Key("Stop",KeyCode.F9,"Release the camera and restore simulation speed.");
+            Shortcuts=new FlightShortcuts(Config){Reserved=(key,button)=>ControlPeers.Find(Config,key,button)};
             startMode=Config.Bind("Camera","Start mode",Mode.Auto,"Tracking mode on taking control of a new aircraft in single-player.");
             initialAngle=Config.Bind("Camera","Angle",Angle.Chase,"Starting camera angle for each new aircraft.");
             clean=Config.Bind("Camera","Clean view",true,"Hide native flight overlays during full-screen shots.");
@@ -88,7 +82,14 @@ namespace TracerCam
         }
         void OnDisable(){ Stop(); }
         void OnDestroy(){ DisconnectMenu(); instance=null; Stop(); if(hooks!=null)hooks.UnpatchSelf(); }
-        void OnApplicationFocus(bool focus){ if(!focus) SuspendCamera(); }
+        void OnApplicationFocus(bool focus)
+        {
+            focused=focus;
+            if(!focus){
+                if(Shortcuts!=null)Shortcuts.Sample(false,Time.frameCount);
+                SuspendCamera();
+            }
+        }
         void Fail(Exception e){ Stop(); Logger.LogError(e); enabled=false; }
 
         static bool Flying(out Aircraft ac)
@@ -109,9 +110,13 @@ namespace TracerCam
             try {
                 RestoreFrame();
                 if(!enabled)return;
-                if(optionsOpen)return;
+                bool menu=optionsOpen || (settings && settings.isActiveAndEnabled);
+                bool controls=focused && !menu && !BootHandler.IsBooting && GameManager.flightControlsEnabled &&
+                    !DynamicMap.mapMaximized && Time.timeScale>0 && !(CameraControlUI.i && CameraControlUI.i.isOpen);
+                Shortcuts.Sample(controls,Time.frameCount);
+                if(menu)return;
                 if(rate!=0 && !Mathf.Approximately(Time.timeScale,ownedSpeed))rate=0;
-                if((mode!=Mode.Off || rate!=0) && cancel.Value.IsDown()){ Command(3);return; }
+                if((mode!=Mode.Off || rate!=0) && Shortcuts.Pressed(Command.Stop)){ Run(Command.Stop);return; }
                 Aircraft ac;
                 if(!Flying(out ac)){
                     if(mode!=Mode.Off || rate!=0){
@@ -128,22 +133,22 @@ namespace TracerCam
                     mode=startMode.Value;
                     angle=initialAngle.Value;
                 }
-                if(display.Value.IsDown())Command(4);
-                else if(cockpitPodKey.Value.IsDown())Command(5);
-                else if(cycle.Value.IsDown())Command(0);
-                else if(view.Value.IsDown())Command(1);
-                else if(speed.Value.IsDown())Command(2);
+                if(Shortcuts.Pressed(Command.Display))Run(Command.Display);
+                else if(Shortcuts.Pressed(Command.Cockpit))Run(Command.Cockpit);
+                else if(Shortcuts.Pressed(Command.Mode))Run(Command.Mode);
+                else if(Shortcuts.Pressed(Command.Angle))Run(Command.Angle);
+                else if(Shortcuts.Pressed(Command.Speed))Run(Command.Speed);
                 if(phase!=Phase.Idle && (ac!=host || !Available(CameraStateManager.i,ac) ||
                    CameraStateManager.i.currentState!=source))SuspendCamera();
             } catch(Exception e){ Fail(e); }
         }
-        void Command(int key)
+        void Run(Command key)
         {
-            if(key==5){
+            if(key==Command.Cockpit){
                 showCockpitPod.Value=!showCockpitPod.Value;
                 note=showCockpitPod.Value?"Cockpit pod on":"Cockpit pod off";
             }
-            else if(key==4){
+            else if(key==Command.Display){
                 RestoreFrame(); ReleaseOverlays(); HideInset();
                 shown=false; ResetPreview();
                 if(eventRank==0)ResetEvents();
@@ -151,15 +156,15 @@ namespace TracerCam
                 inset.Value=!inset.Value;
                 note=inset.Value?"Picture in picture":"Full screen";
             }
-            else if(key==3){Stop(); note="Off"; }
-            else if(key==0){
+            else if(key==Command.Stop){Stop(); note="Off"; }
+            else if(key==Command.Mode){
                 Finish(false);
                 ResetEvents();
                 ResetPreview();
                 mode=(Mode)(((int)mode+1)%5);
                 note=mode.ToString()+(inset.Value && mode!=Mode.Off?"  /  PiP":"");
                 if(mode==Mode.Off)DestroyInset();
-            } else if(key==1){
+            } else if(key==Command.Angle){
                 angle=(Angle)(((int)angle+1)%3);
                 note=angle.ToString();
             } else {

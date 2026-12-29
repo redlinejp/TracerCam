@@ -4,6 +4,8 @@ using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.UI;
+using TMPro;
 
 namespace TracerCam
 {
@@ -14,6 +16,13 @@ namespace TracerCam
         BaseUnityPlugin flightview;
         CameraOptions settingsPage,activePage;
         internal bool optionsOpen;
+        Action<RectTransform,TMP_FontAsset,Button,Action> hub;
+        internal bool Hosted {get{return hub!=null && HasGrid;}}
+        internal void OpenControls(RectTransform panel,TMP_FontAsset font,Button sender,Action closed)
+        {
+            if(Hosted)hub(panel,font,sender,closed);
+            else ControlSheet.Standalone(panel,font,sender,Shortcuts,closed);
+        }
         object layout;
         Func<bool> gridEnabled;
         Func<Rect,Rect> gridFrame;
@@ -42,6 +51,13 @@ namespace TracerCam
                 var enabledMethod=AccessTools.PropertyGetter(layout.GetType(),"TraceEnabled");
                 gridFrame=(Func<Rect,Rect>)Delegate.CreateDelegate(typeof(Func<Rect,Rect>),layout,frameMethod);
                 gridEnabled=(Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>),layout,enabledMethod);
+                var register=flightview.GetType().GetMethod("ConnectControlPageV1");
+                if(register!=null){
+                    var draw=new Action<RectTransform,TMP_FontAsset,Action<bool>>(
+                        (r,f,lockPage)=>ControlSheet.Build(r,f,lockPage,Shortcuts));
+                    var active=new Func<bool>(()=>this && isActiveAndEnabled && HasGrid);
+                    hub=(Action<RectTransform,TMP_FontAsset,Button,Action>)register.Invoke(flightview,new object[]{"TracerCam",active,draw});
+                }
             }catch(Exception e){Logger.LogWarning("Flightview integration limited. "+e.Message);}
         }
         static void OwnFeed(ref bool __result)
@@ -62,6 +78,7 @@ namespace TracerCam
         }
         void DisconnectMenu()
         {
+            hub=null;settings=null;
             if(settingsPage)settingsPage.Detach();
             if(nativePage)nativePage.Detach();
             if(tab)Destroy(tab.gameObject);
@@ -88,19 +105,10 @@ namespace TracerCam
             return box.width>=3 && box.height>=2;
         }
 
-        internal bool Reserved(KeyboardShortcut shortcut)
-        {
-            if(!flightview)return false;
-            foreach(var entry in flightview.Config){
-                var key=entry.Value as ConfigEntry<KeyboardShortcut>;
-                if(key!=null && key.Value.Equals(shortcut))return true;
-            }
-            return false;
-        }
         internal ConfigEntryBase[] Options()
         {
             return new ConfigEntryBase[]{startMode,initialAngle,inset,showCockpitPod,clean,messages,
-                preview,width,top,hold,limit,display,cycle,view,speed,cancel,cockpitPodKey,
+                preview,width,top,hold,limit,
                 launchPreview,showGuns,showMissiles,showBombs,showNuclear,showObjectives,
                 leadSeconds,afterSeconds,nuclearLead,nuclearAfter,objectiveSeconds};
         }

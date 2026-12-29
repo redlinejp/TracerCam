@@ -1,4 +1,4 @@
-# Building TracerCam 0.5.0
+# Building TracerCam 0.5.1
 
 Use a Windows x64 installation of Nuclear Option 0.35.4 with BepInEx 5.4.23.6 for Mono. The build uses Windows PowerShell 5.1 or PowerShell 7 and the 64-bit .NET Framework C# compiler. No other mod is required.
 
@@ -20,3 +20,5 @@ With the game closed, follow the [installation instructions](README.md) using th
 ## Source guide
 
 [Director](src/Director.cs) is the entry point. [Events](src/Events.cs), [Follow](src/Follow.cs) and [Framing](src/Framing.cs) handle tracking and composition. [Inset](src/Inset.cs) displays the camera. [Flightview](src/Flightview.cs) coordinates placement with the optional HUD plugin.
+
+[ControlCatalog](src/ControlCatalog.cs) lists this mod's commands and defaults. [ControlSheet](src/ControlSheet.cs) draws the editor, [ShortcutEditor](src/ShortcutEditor.cs) checks pending changes and [FlightShortcuts](src/FlightShortcuts.cs) reads the saved buttons. Each plugin includes these files so it can run alone. Optional menu links pass UI callbacks at runtime.

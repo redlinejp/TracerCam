@@ -16,6 +16,7 @@ namespace TracerCam
     public sealed partial class Director
     {
         const string NativeTab="TracerCamTab";
+        SettingsMenu settings;
         SettingsMenuButton tab;
         CameraOptions nativePage;
 
@@ -36,13 +37,14 @@ namespace TracerCam
         }
         void InsertTab(SettingsMenu menu)
         {
+            settings=menu;
             SettingsMenuButton hud=null,flight=null;
             foreach(var b in menu.GetComponentsInChildren<SettingsMenuButton>(true)){
                 if(b.name==NativeTab)return;
                 if(b.name=="FlightviewTab")flight=b;
                 if(b.MenuPrefab && b.MenuPrefab.GetComponent<HUDSettings>())hud=b;
             }
-            if(!hud)return;
+            if(!hud || (flight && Hosted))return;
             var holder=new GameObject("TracerCam template");
             holder.SetActive(false);
             holder.transform.SetParent(menu.transform,false);

@@ -41,8 +41,6 @@ namespace TracerCam
 
         void ConfigureInset()
         {
-            display=Key("Display",KeyCode.F5,"Switch between picture in picture and full screen.");
-            cockpitPodKey=Key("Cockpit pod",KeyCode.F10,"Toggle the idle pod inset in the modeled cockpit.");
             inset=Config.Bind("Picture in picture","Enabled",true,"Keep the pilot view during shots.");
             showCockpitPod=Config.Bind("Picture in picture","Show pod in cockpit",false,
                 "Show the pod between Auto shots even when the cockpit panel is visible. Weapon shots always appear.");

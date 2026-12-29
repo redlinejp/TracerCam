@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using BepInEx.Configuration;
 using UnityEngine;
 using UnityEngine.UI;
@@ -21,18 +20,14 @@ namespace TracerCam
         object[] draft;
         TMP_Text[] labels;
         Slider[] sliders;
-        const int FirstKey=11,Launch=17,Guns=18,Missiles=19,Bombs=20,Nuclear=21,Objectives=22;
-        const int Lead=23,After=24,NuclearLead=25,NuclearAfter=26,ObjectiveSeconds=27;
-        int listening=-1,listenFrom;
+        const int Launch=11,Guns=12,Missiles=13,Bombs=14,Nuclear=15,Objectives=16;
+        const int Lead=17,After=18,NuclearLead=19,NuclearAfter=20,ObjectiveSeconds=21;
+        readonly TMP_Text[] quickKeys=new TMP_Text[FlightShortcuts.Count];
+        Button controlsButton;
         bool editing,grid,gridAtOpen;
         static readonly Color Ink=new Color(.055f,.093f,.126f,1),Surface=new Color(.09f,.141f,.18f,1);
         static readonly Color Blue=new Color(.055f,.40f,.57f,1),Control=new Color(.127f,.197f,.254f,1);
         static readonly Color Cyan=new Color(.52f,.88f,1,1),Soft=new Color(.74f,.84f,.89f,1);
-        static readonly KeyCode[] Modifiers={KeyCode.LeftControl,KeyCode.RightControl,KeyCode.LeftShift,
-            KeyCode.RightShift,KeyCode.LeftAlt,KeyCode.RightAlt,KeyCode.LeftCommand,KeyCode.RightCommand};
-        static readonly KeyCode[] Keys=((KeyCode[])Enum.GetValues(typeof(KeyCode))).Where(k=>
-            k>KeyCode.None && k<KeyCode.Mouse0 && !Modifiers.Contains(k)).Distinct().ToArray();
-
         internal static CameraOptions Create(Director d,MonoBehaviour host,RectTransform sheet)
         {
             var node=Node(host.transform,"TracerCam options",0,0,1600,910);
@@ -96,7 +91,7 @@ namespace TracerCam
             c.pressedColor=new Color(.055f,.3f,.41f,1);c.fadeDuration=.07f;
             b.colors=c;
             Text(r,title,7,0,w-14,h,24,Color.white,TextAlignmentOptions.Center);
-            b.onClick.AddListener(()=>{listening=-1;action();});
+            b.onClick.AddListener(()=>action());
             return b;
         }
         void Column(float x,string title)
@@ -138,8 +133,7 @@ namespace TracerCam
             s.targetGraphic=handle;s.fillRect=fill;s.handleRect=thumb;
             s.minValue=bounds.MinValue;s.maxValue=bounds.MaxValue;
             s.onValueChanged.AddListener(v=>{
-                listening=-1;
-                draft[id]=(float)Math.Round(Mathf.Clamp(Mathf.Round(v/increment)*increment,s.minValue,s.maxValue),3);
+                    draft[id]=(float)Math.Round(Mathf.Clamp(Mathf.Round(v/increment)*increment,s.minValue,s.maxValue),3);
                 Refresh();
             });
             sliders[id]=s;
@@ -147,18 +141,26 @@ namespace TracerCam
         void Binding(int i,string caption)
         {
             int y=195+i*98;
-            Text(content,caption,1094,y,206,66,25,Color.white);
-            var button=MakeButton(content,"TC Key "+i,"",1302,y,246,66,()=>{
-                listening=i;listenFrom=Time.frameCount+1;Refresh();
-            });
-            labels[FirstKey+i]=button.GetComponentInChildren<TMP_Text>();
+            Text(content,caption,1094,y,200,66,24,Color.white);
+            quickKeys[i]=Text(content,"",1296,y,250,66,23,Cyan,TextAlignmentOptions.Right);
+        }
+        void ShowControls()
+        {
+            owner.OpenControls(root,font,controlsButton,ShowKeys);
+        }
+        void ShowKeys()
+        {
+            var shortcuts=owner.Shortcuts.Snapshot();
+            for(int i=0;i<shortcuts.Length;i++)
+                quickKeys[i].text=ShortcutEditor.Caption(shortcuts[i].Keyboard);
         }
         void Build()
         {
             Fill(root,Ink,true);
             Text(root,"TracerCam",28,13,270,74,42,Color.white);
-            cameraTab=MakeButton(root,"TC Camera","Camera",312,20,211,58,()=>SelectPanel(false));
-            eventTab=MakeButton(root,"TC Events","Events",532,20,211,58,()=>SelectPanel(true));
+            cameraTab=MakeButton(root,"TC Camera","Camera",270,20,191,58,()=>SelectPanel(false));
+            eventTab=MakeButton(root,"TC Events","Events",472,20,180,58,()=>SelectPanel(true));
+            controlsButton=MakeButton(root,"TC Controls","Controls",663,20,220,58,ShowControls);
             MakeButton(root,"TC Defaults","Reset defaults",896,20,234,58,Defaults);
             MakeButton(root,"TC Back","Back",1146,20,159,58,Back);
             save=MakeButton(root,"TC Save","Save settings",1321,20,251,58,Save,true);
@@ -217,7 +219,6 @@ namespace TracerCam
             var palette=cameraTab.colors;
             palette.normalColor=events?Control:Blue;cameraTab.colors=palette;
             palette.normalColor=events?Blue:Control;eventTab.colors=palette;
-            listening=-1;
             Refresh();
             if(events)labels[Launch].GetComponentInParent<Button>().Select();
             else first.Select();
@@ -277,7 +278,6 @@ namespace TracerCam
             if(!editing)return;
             editing=false;
             if(owner)owner.EndOptions(this);
-            listening=-1;
             if(returnTo)returnTo.gameObject.SetActive(true);
             if(page && editor)page.enabled=true;
             if(gameObject.activeSelf)gameObject.SetActive(false);
@@ -289,7 +289,6 @@ namespace TracerCam
             // Do not activate children while the parent is shutting down.
             if(editing && owner)owner.EndOptions(this);
             editing=false;
-            listening=-1;
         }
         internal void Detach()
         {
@@ -306,7 +305,6 @@ namespace TracerCam
         }
         void Save()
         {
-            if(listening>=0)return;
             if(!owner.Apply(entries,draft)){
                 status.text="Could not save. Your changes are still here.";
                 return;
@@ -318,16 +316,6 @@ namespace TracerCam
             }
             if(original && grid!=gridAtOpen)original.onClick.Invoke();
             Close();
-        }
-        static string KeyName(KeyCode key)
-        {
-            return key.ToString().Replace("Control","Ctrl").Replace("Left","Left ").Replace("Right","Right ").Trim();
-        }
-        static string Shortcut(KeyboardShortcut binding)
-        {
-            string chord=string.Join(" + ",binding.Modifiers.Concat(new[]{binding.MainKey}).Select(KeyName).ToArray());
-            if(chord.Length>19)chord=chord.Replace("Right ","R").Replace("Left ","L").Replace(" + ","+");
-            return chord;
         }
         string Duration(int id){return ((float)draft[id]).ToString("0.##")+" s";}
         string Timing(int before,int after)
@@ -374,38 +362,16 @@ namespace TracerCam
             }
             RefreshEvents();
             if(gridText)gridText.text=grid?"Use Flightview grid   On":"Use Flightview grid   Off";
-            for(int i=0;i<6;i++)
-                labels[FirstKey+i].text=i==listening?"Press a key":Shortcut((KeyboardShortcut)draft[FirstKey+i]);
-            save.interactable=listening<0;
+            ShowKeys();
             help.text=eventPanel.gameObject.activeSelf?
                 "Before impact is an estimate. Set it to zero to start at impact. Back discards unsaved changes.":
-                "Back discards unsaved changes. Select a shortcut and press a key combination to change it.";
-            status.text=listening>=0?"Press your new shortcut. Backspace cancels the change.":
-                eventPanel.gameObject.activeSelf?
+                "Use Controls to change keyboard, mouse, gamepad and joystick bindings. Back discards unsaved camera changes.";
+            status.text=eventPanel.gameObject.activeSelf?
                 "Events apply to Auto in the PIP window. Use Camera to change the start mode and display.":
                 grid && !original?"Flightview controls window size and position. Edit the grid under Flightview > TracerCam.":
                 grid?"The 3:2 window fits inside the grid panel. Use Save layout in Flightview to keep grid changes.":
                 gridAtOpen?"After saving settings, use Save layout in Flightview to turn off grid placement.":
                 "Start mode applies to your next aircraft. Hiding the cockpit pod keeps event views visible.";
-        }
-        internal void Capture(KeyCode key,KeyCode[] modifiers)
-        {
-            if(listening<0 || key==KeyCode.None || Modifiers.Contains(key))return;
-            int i=listening;
-            listening=-1;
-            if(key==KeyCode.Escape || key==KeyCode.Backspace){Refresh();return;}
-            var shortcut=new KeyboardShortcut(key,modifiers);
-            bool reserved=owner.Reserved(shortcut);
-            bool inUse=Enumerable.Range(0,6).Any(n=>n!=i && shortcut.Equals((KeyboardShortcut)draft[FirstKey+n]));
-            if(!reserved && !inUse)draft[FirstKey+i]=shortcut;
-            Refresh();
-            if(reserved || inUse)status.text=Shortcut(shortcut)+" is already used by "+(reserved?"Flightview":"TracerCam")+". Select a different shortcut.";
-        }
-        void Update()
-        {
-            if(listening<0 || Time.frameCount<listenFrom || !Input.anyKeyDown)return;
-            foreach(var key in Keys)
-                if(Input.GetKeyDown(key)){Capture(key,Modifiers.Where(k=>Input.GetKey(k)).ToArray());break;}
         }
     }
 }
