@@ -4,6 +4,22 @@
 
 A live, single-player cinematic camera for Nuclear Option on Windows.
 
+## Screenshots
+
+In-game screenshots of TracerCam 0.5.0 with the optional Flightview HUD. The camera also works with the stock HUD. [Jump to installation](#installation-and-upgrades).
+
+**Follow the shot**
+
+The inset tracks the missile from the side while the main view stays in the cockpit.
+
+[![A launched missile leaves the cockpit view while the upper-right camera follows it from the side](screenshots/missile-tracking.png)](screenshots/missile-tracking.png)
+
+**Watch the impact**
+
+The camera holds on the splash so you can see where the round landed without turning the aircraft.
+
+[![The cockpit faces the coastline as the inset shows a splash at sea](screenshots/water-impact.png)](screenshots/water-impact.png)
+
 ## First flight
 
 Take control of an aircraft. On a fresh setup, TracerCam starts in **Auto** with **Impact only** selected. The PIP window stays hidden in the cockpit until an event begins. In chase and HUD-only views it shows the targeting pod between events when available.
