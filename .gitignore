@@ -1,0 +1,27 @@
+# Build and IDE outputs
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.pdb
+*.cache
+*.dll
+*.exe
+*.zip
+
+# Local installations and settings
+BepInEx/
+NuclearOption_Data/
+*.cfg
+*.ini
+*.log
+*.nommpack
+*.key
+*.pem
+.env*
+*.local
+.DS_Store
+Thumbs.db

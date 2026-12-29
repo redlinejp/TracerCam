@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.gz binary
+*.cfb binary
+*.cim binary
