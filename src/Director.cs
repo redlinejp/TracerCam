@@ -6,13 +6,13 @@ using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
 
-[assembly: AssemblyVersion("0.5.1.0")]
+[assembly: AssemblyVersion("0.6.5.0")]
 [assembly: AssemblyCompany("redline_jp")]
 [assembly: AssemblyProduct("TracerCam")]
 
 namespace TracerCam
 {
-    [BepInPlugin(Id, "TracerCam", "0.5.1")]
+    [BepInPlugin(Id, "TracerCam", "0.6.5")]
     public sealed partial class Director : BaseUnityPlugin
     {
         const string Id="redlinejp.tracercam";
@@ -40,9 +40,6 @@ namespace TracerCam
         ConfigEntry<Angle> initialAngle;
         Aircraft lastPlane;
         ConfigEntry<float> hold, limit;
-        readonly float[] rates={1,.5f,.25f,.1f};
-        int rate;
-        float originalSpeed, ownedSpeed;
 
         void Awake()
         {
@@ -81,12 +78,13 @@ namespace TracerCam
             if(instance && __0!=GameState.SinglePlayer) instance.Stop();
         }
         void OnDisable(){ Stop(); }
-        void OnDestroy(){ DisconnectMenu(); instance=null; Stop(); if(hooks!=null)hooks.UnpatchSelf(); }
+        void OnDestroy(){ PilotSelections.Remove(); DisconnectMenu(); instance=null; Stop(); if(hooks!=null)hooks.UnpatchSelf(); }
         void OnApplicationFocus(bool focus)
         {
             focused=focus;
             if(!focus){
                 if(Shortcuts!=null)Shortcuts.Sample(false,Time.frameCount);
+                pod.Close();
                 SuspendCamera();
             }
         }
@@ -114,12 +112,11 @@ namespace TracerCam
                 bool controls=focused && !menu && !BootHandler.IsBooting && GameManager.flightControlsEnabled &&
                     !DynamicMap.mapMaximized && Time.timeScale>0 && !(CameraControlUI.i && CameraControlUI.i.isOpen);
                 Shortcuts.Sample(controls,Time.frameCount);
-                if(menu)return;
-                if(rate!=0 && !Mathf.Approximately(Time.timeScale,ownedSpeed))rate=0;
-                if((mode!=Mode.Off || rate!=0) && Shortcuts.Pressed(Command.Stop)){ Run(Command.Stop);return; }
+                if(menu){SuspendCamera();return;}
+                if(mode!=Mode.Off && Shortcuts.Pressed(Command.Stop)){ Run(Command.Stop);return; }
                 Aircraft ac;
                 if(!Flying(out ac)){
-                    if(mode!=Mode.Off || rate!=0){
+                    if(mode!=Mode.Off){
                         if(GameManager.gameState==GameState.SinglePlayer && lastPlane && !lastPlane.disabled)SuspendCamera();
                         else Stop();
                     }
@@ -137,7 +134,6 @@ namespace TracerCam
                 else if(Shortcuts.Pressed(Command.Cockpit))Run(Command.Cockpit);
                 else if(Shortcuts.Pressed(Command.Mode))Run(Command.Mode);
                 else if(Shortcuts.Pressed(Command.Angle))Run(Command.Angle);
-                else if(Shortcuts.Pressed(Command.Speed))Run(Command.Speed);
                 if(phase!=Phase.Idle && (ac!=host || !Available(CameraStateManager.i,ac) ||
                    CameraStateManager.i.currentState!=source))SuspendCamera();
             } catch(Exception e){ Fail(e); }
@@ -146,34 +142,30 @@ namespace TracerCam
         {
             if(key==Command.Cockpit){
                 showCockpitPod.Value=!showCockpitPod.Value;
-                note=showCockpitPod.Value?"Cockpit pod on":"Cockpit pod off";
+                note=showCockpitPod.Value?"Cockpit target preview on":"Cockpit target preview off";
             }
             else if(key==Command.Display){
+                pod.Close();
                 RestoreFrame(); ReleaseOverlays(); HideInset();
-                shown=false; ResetPreview();
+                shown=false;
                 if(eventRank==0)ResetEvents();
                 carryShot=eventRank!=0 && inset.Value;
                 inset.Value=!inset.Value;
-                note=inset.Value?"Picture in picture":"Full screen";
+                note=inset.Value?"Window":"Full screen";
             }
             else if(key==Command.Stop){Stop(); note="Off"; }
             else if(key==Command.Mode){
+                pod.Close();
                 Finish(false);
                 ResetEvents();
-                ResetPreview();
+
                 mode=(Mode)(((int)mode+1)%5);
-                note=mode.ToString()+(inset.Value && mode!=Mode.Off?"  /  PiP":"");
+                note=mode==Mode.Off?"Off":mode+(inset.Value?"  /  Window":"  /  Full screen");
                 if(mode==Mode.Off)DestroyInset();
             } else if(key==Command.Angle){
                 angle=(Angle)(((int)angle+1)%3);
                 note=angle.ToString();
-            } else {
-                if(rate==0)originalSpeed=Time.timeScale;
-                rate=(rate+1)%rates.Length;
-                ownedSpeed=originalSpeed*rates[rate];
-                TimeScaleManager.Scale=ownedSpeed;
-                note=(rates[rate]*100).ToString("0")+"% speed";
-            }
+            } else return;
             noteUntil=Time.unscaledTime+1.25f;
         }
         void OnGUI()
@@ -181,27 +173,26 @@ namespace TracerCam
             DrawInset();
             if(!messages.Value || note==null || Time.unscaledTime>=noteUntil || shown ||
                GameManager.gameState!=GameState.SinglePlayer)return;
-            GUI.Box(new Rect((Screen.width-218)*.5f,Screen.height*.085f,218,26),"TracerCam   /   "+note);
+            GUI.Box(new Rect((Screen.width-316)*.5f,Screen.height*.085f,316,26),"TracerCam   /   "+note);
         }
         void SuspendCamera()
         {
-            if(rate==0 && !feed && phase==Phase.Idle && !podPicture && eventRank==0 && note==null)return;
+            pod.Close(DynamicMap.mapMaximized && focused && !optionsOpen);
+            if(!feed && phase==Phase.Idle && !podPicture && eventRank==0 && note==null)return;
             // A pause, map or menu releases the view, not our in-flight observations.
             EndEventView();
             ReleaseCamera();
         }
         void Stop()
         {
+            pod.Close();
             ResetEvents();
             ReleaseCamera();
             mode=Mode.Off;
         }
         void ReleaseCamera()
         {
-            Finish(false); ResetPreview(); DestroyInset(); note=null;
-            // Pause, mission transitions and other mods may have taken over the clock.
-            if(rate!=0 && Mathf.Approximately(Time.timeScale,ownedSpeed))TimeScaleManager.Scale=originalSpeed;
-            rate=0;
+            Finish(false); DestroyInset(); note=null;
         }
         void Finish(bool cooldown)
         {
@@ -209,7 +200,6 @@ namespace TracerCam
             RestoreFrame();
             ReleaseOverlays(); HideInset();
             phase=Phase.Idle; missile=null; round=null; host=null;source=null;shown=false;
-            returnAt=0;
             next=cooldown && !LatestWins?Time.unscaledTime+.65f:0;
         }
         bool CanTake(Unit owner)
@@ -235,10 +225,9 @@ namespace TracerCam
             try {
                 var b=___bullets[___bullets.Count-1];
                 if(b==null)return;
-                if(d.PodMode && (d.optionsOpen || !d.RegisterBullet(___owner,b,__instance,___gun) || !d.launchPreview.Value))return;
+                if(d.PodMode){if(!d.optionsOpen)d.RegisterBullet(___owner,b,__instance,___gun);return;}
                 if(!b.active)return;
                 if(d.mode==Mode.Auto){
-                    if(d.PodMode && (!GameManager.IsLocalAircraft(___owner) || !d.AcceptRound()))return;
                     if(d.phase!=Phase.Idle && !b.tracer)return;
                     if(!d.CanTake(___owner))return;
                     if(b.tracer && (d.phase==Phase.Missile || d.phase==Phase.Gun)){
@@ -256,7 +245,7 @@ namespace TracerCam
                 (!d.LatestWins && d.phase!=Phase.Idle))return;
             try {
                 if(!__instance || __instance.disabled)return;
-                if(d.PodMode && (d.optionsOpen || !d.RegisterMissile(__instance) || !d.launchPreview.Value))return;
+                if(d.PodMode){if(!d.optionsOpen)d.RegisterMissile(__instance);return;}
                 if(!d.CanTake(__instance.owner))return;
                 d.NewMissile(__instance);
             } catch(Exception ex){d.Fail(ex);}
@@ -285,15 +274,16 @@ namespace TracerCam
         static void Compose(CameraStateManager __instance)
         {
             var d=instance;
-            if(!d || !d.isActiveAndEnabled || d.optionsOpen || __instance!=CameraStateManager.i ||
+            if(!d || !d.isActiveAndEnabled || !d.focused || d.optionsOpen ||
+                (d.settings && d.settings.isActiveAndEnabled) || __instance!=CameraStateManager.i ||
                 (d.phase==Phase.Idle && !d.PodMode))return;
             try{
-                if(d.PodMode && d.DirectEvents(__instance))return;
-                if(d.phase!=Phase.Idle)d.Shoot(__instance);
-                if(d.PodMode){
-                    if(d.lastFeed!=Time.frameCount)d.ShowPod(__instance);
-                    else if(d.returnAt==0 && d.preview.Value>0)d.returnAt=Time.unscaledTime+d.preview.Value;
+                if(d.PodMode && d.DirectEvents(__instance)){
+                    d.pod.Close(DynamicMap.mapMaximized);
+                    return;
                 }
+                if(d.phase!=Phase.Idle)d.Shoot(__instance);
+                if(d.PodMode && d.phase==Phase.Idle)d.ShowPod(__instance);
                 if(!d.shown && d.transparent.Count>0)d.ReleaseOverlays();
             }catch(Exception e){d.Fail(e);}
         }
@@ -302,7 +292,6 @@ namespace TracerCam
             Aircraft ac;
             if(!Flying(out ac)||ac!=host||!Available(cam,ac)||cam.currentState!=source){SuspendCamera();return;}
             if(LatestWins)SelectLiveShot(ac);
-            if(PodMode)CheckPreview();
             float elapsed=Time.unscaledTime-started;
             if(phase==Phase.Gun) {
                 if(round.impacted){if(PodMode){Finish(false);return;} Impact(round.position);}
@@ -330,12 +319,6 @@ namespace TracerCam
                 else center+=round.velocity*Mathf.Clamp(Time.time-Time.fixedTime,0,Time.fixedDeltaTime);
             }
             if(phase!=Phase.Impact && (center-ac.transform.position).sqrMagnitude < (phase==Phase.Gun?2500:324)){
-                // Keep filming from the last safe position while the next
-                // tracer clears the aircraft. Never move the feed to the muzzle.
-                if(phase==Phase.Gun && PodMode && shown && feed && feed.enabled && lastFeed==Time.frameCount-1){
-                    feed.transform.position=gunEye.ToLocalPosition();
-                    lastFeed=Time.frameCount;
-                }
                 return;
             }
             Place(cam,center,elapsed);

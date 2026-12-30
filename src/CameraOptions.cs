@@ -6,372 +6,281 @@ using TMPro;
 
 namespace TracerCam
 {
-    // Both routes use the same draft and commit path. When entering from the
-    // layout editor, keep its unsaved changes alive without accepting input.
-    internal sealed class CameraOptions:MonoBehaviour
+    // Standalone and hosted views use the same editor. Only an explicit save
+    // writes these settings. Grid placement belongs to the HUD draft.
+    internal sealed partial class CameraOptions:MonoBehaviour
     {
-        Director owner;
-        MonoBehaviour page;
-        RectTransform editor,root,content,cameraPanel,eventPanel,returnTo;
-        Button launch,original,first,save,cameraTab,eventTab;
-        TMP_FontAsset font;
-        TMP_Text status,gridText,help,weaponNote,nuclearNote,objectiveNote;
-        ConfigEntryBase[] entries;
-        object[] draft;
-        TMP_Text[] labels;
-        Slider[] sliders;
+        const int StartMode=0,Angle=1,Inset=2,Pod=3,Clean=4,Feedback=5;
+        const int Preview=6,Width=7,Margin=8,Hold=9,Timeout=10;
         const int Launch=11,Guns=12,Missiles=13,Bombs=14,Nuclear=15,Objectives=16;
         const int Lead=17,After=18,NuclearLead=19,NuclearAfter=20,ObjectiveSeconds=21;
-        readonly TMP_Text[] quickKeys=new TMP_Text[FlightShortcuts.Count];
-        Button controlsButton;
-        bool editing,grid,gridAtOpen;
-        static readonly Color Ink=new Color(.055f,.093f,.126f,1),Surface=new Color(.09f,.141f,.18f,1);
-        static readonly Color Blue=new Color(.055f,.40f,.57f,1),Control=new Color(.127f,.197f,.254f,1);
-        static readonly Color Cyan=new Color(.52f,.88f,1,1),Soft=new Color(.74f,.84f,.89f,1);
-        internal static CameraOptions Create(Director d,MonoBehaviour host,RectTransform sheet)
+        const int TargetSeconds=22,Vertical=23,Other=24,CockpitLanding=25;
+        const int TargetShot=26,FlightShot=27,ImpactShot=28,Side=29,Count=30;
+        Director owner;
+        MenuSection section;
+        ConfigEntryBase[] entries;
+        object[] draft;
+        readonly Button[] choices=new Button[Count],tabs=new Button[4];
+        readonly MenuSection[] groups=new MenuSection[4];
+        readonly TMP_Text[] labels=new TMP_Text[Count];
+        readonly Slider[] sliders=new Slider[Count];
+        MenuSection landing;
+        bool onLanding;
+        TMP_Text landingHint,landingSummary;
+        Button landingButton;
+        int group;
+        Button place,useGrid;
+        TMP_Text placement;
+        OptionsHub standalone;
+        MonoBehaviour page;
+        RectTransform editor;
+        Button original,launch;
+        bool legacyGrid,initialGrid;
+        bool Linked {get{return section.Port.ContainsKey("OnGrid");}}
+        bool Gridded {get{return Linked?((Func<bool>)section.Port["OnGrid"])():legacyGrid;}}
+        bool IsOn(int index){return (bool)draft[index];}
+        float ValueAt(int index){return (float)draft[index];}
+        bool Dirty()
         {
-            var node=Node(host.transform,"TracerCam options",0,0,1600,910);
-            node.anchorMin=node.anchorMax=node.pivot=new Vector2(.5f,.5f);
-            node.gameObject.SetActive(false);
-            var o=node.gameObject.AddComponent<CameraOptions>();
-            o.root=node;o.page=host;o.editor=sheet;o.owner=d;
-            o.font=sheet?sheet.GetComponentInChildren<TMP_Text>(true).font:((NativeOptions)host).Face;
-            o.entries=d.Options();
-            o.labels=new TMP_Text[o.entries.Length];
-            o.sliders=new Slider[o.entries.Length];
-            var old=sheet?sheet.Find("TracerCam"):null;
-            if(old && d.HasGrid)o.original=old.GetComponent<Button>();
-            o.Build();
-            if(!sheet)return o;
-            // The earlier editor leaves a gap after Show alerts. The newer
-            // one has its own grid toggle, now available inside this page.
-            if(o.original){
-                var r=(RectTransform)old;
-                o.launch=o.MakeButton(sheet,"TracerCam settings","TracerCam",r.anchoredPosition.x,
-                    -r.anchoredPosition.y,r.sizeDelta.x,r.sizeDelta.y,o.Open,true);
-                old.gameObject.SetActive(false);
-            }else{
-                o.launch=o.MakeButton(sheet,"TracerCam settings","TracerCam",868,20,138,50,o.Open,true);
-            }
-            return o;
+            if(original && legacyGrid!=initialGrid)return true;
+            for(int i=0;i<draft.Length;i++)if(!draft[i].Equals(entries[i].BoxedValue))return true;
+            return false;
         }
-        static RectTransform Node(Transform parent,string id,float x,float y,float w,float h)
+        void Reload()
         {
-            var r=(RectTransform)new GameObject(id,typeof(RectTransform)).transform;
-            r.SetParent(parent,false);
-            r.anchorMin=r.anchorMax=r.pivot=Vector2.up;
-            r.anchoredPosition=new Vector2(x,-y);r.sizeDelta=new Vector2(w,h);
-            return r;
-        }
-        static Image Fill(RectTransform rect,Color color,bool interactive=false)
-        {
-            var image=rect.gameObject.AddComponent<Image>();
-            image.color=color;image.raycastTarget=interactive;
-            return image;
-        }
-        TMP_Text Text(Transform parent,string text,float x,float y,float w,float h,float size,Color color,
-            TextAlignmentOptions alignment=TextAlignmentOptions.Left)
-        {
-            var label=Node(parent,"Label",x,y,w,h).gameObject.AddComponent<TextMeshProUGUI>();
-            if(font)label.font=font;
-            label.fontSize=size;label.fontSizeMin=16;label.fontSizeMax=size;label.enableAutoSizing=true;
-            label.textWrappingMode=TextWrappingModes.NoWrap;
-            label.overflowMode=TextOverflowModes.Ellipsis;
-            label.alignment=alignment;label.color=color;label.text=text;label.raycastTarget=false;
-            return label;
-        }
-        Button MakeButton(Transform parent,string id,string title,float x,float y,float w,float h,Action action,bool primary=false)
-        {
-            var r=Node(parent,id,x,y,w,h);
-            var b=r.gameObject.AddComponent<Button>();
-            b.targetGraphic=Fill(r,Color.white,true);
-            var c=b.colors;
-            c.normalColor=primary?Blue:Control;
-            c.selectedColor=c.highlightedColor=new Color(.18f,.47f,.63f,1);
-            c.pressedColor=new Color(.055f,.3f,.41f,1);c.fadeDuration=.07f;
-            b.colors=c;
-            Text(r,title,7,0,w-14,h,24,Color.white,TextAlignmentOptions.Center);
-            b.onClick.AddListener(()=>action());
-            return b;
-        }
-        void Column(float x,string title)
-        {
-            Fill(Node(content,title,x,106,502,686),Surface);
-            Text(content,title,x+24,118,455,50,25,Cyan);
-            Fill(Node(content,"Divider",x+24,176,454,2),Control);
-        }
-        void Choice(int id,string name,string caption)
-        {
-            int y=195+(id>=Launch?id-Launch:id)*98;
-            Text(content,caption,52,y,236,66,25,Color.white);
-            var b=MakeButton(content,"TC "+name,"",302,y,204,66,()=>{
-                if(id==0)draft[id]=(Director.Mode)(((int)(Director.Mode)draft[id]+1)%5);
-                else if(id==1)draft[id]=(Director.Angle)(((int)(Director.Angle)draft[id]+1)%3);
-                else draft[id]=!(bool)draft[id];
-                Refresh();
-            });
-            if(id==0)first=b;
-            labels[id]=b.GetComponentInChildren<TMP_Text>();
-        }
-        void Range(int id,string name,string caption,int y,float increment)
-        {
-            var bounds=(AcceptableValueRange<float>)entries[id].Description.AcceptableValues;
-            Text(content,caption,573,y,308,40,24,Color.white);
-            labels[id]=Text(content,"",885,y,142,40,25,Cyan,TextAlignmentOptions.Right);
-            var r=Node(content,"TC "+name,573,y+39,454,45);
-            Fill(r,Color.clear,true);
-            var track=Node(r,"Track",11,18,432,9);
-            Fill(track,Control);
-            var fill=Node(track,"Level",0,0,432,9);
-            fill.anchorMin=Vector2.zero;fill.anchorMax=Vector2.one;
-            fill.offsetMin=fill.offsetMax=Vector2.zero;
-            Fill(fill,Cyan);
-            var thumb=Node(track,"Adjust",0,0,22,32);
-            thumb.pivot=new Vector2(.5f,.5f);
-            var handle=Fill(thumb,Color.white,true);
-            var s=r.gameObject.AddComponent<Slider>();
-            s.targetGraphic=handle;s.fillRect=fill;s.handleRect=thumb;
-            s.minValue=bounds.MinValue;s.maxValue=bounds.MaxValue;
-            s.onValueChanged.AddListener(v=>{
-                    draft[id]=(float)Math.Round(Mathf.Clamp(Mathf.Round(v/increment)*increment,s.minValue,s.maxValue),3);
-                Refresh();
-            });
-            sliders[id]=s;
-        }
-        void Binding(int i,string caption)
-        {
-            int y=195+i*98;
-            Text(content,caption,1094,y,200,66,24,Color.white);
-            quickKeys[i]=Text(content,"",1296,y,250,66,23,Cyan,TextAlignmentOptions.Right);
-        }
-        void ShowControls()
-        {
-            owner.OpenControls(root,font,controlsButton,ShowKeys);
-        }
-        void ShowKeys()
-        {
-            var shortcuts=owner.Shortcuts.Snapshot();
-            for(int i=0;i<shortcuts.Length;i++)
-                quickKeys[i].text=ShortcutEditor.Caption(shortcuts[i].Keyboard);
-        }
-        void Build()
-        {
-            Fill(root,Ink,true);
-            Text(root,"TracerCam",28,13,270,74,42,Color.white);
-            cameraTab=MakeButton(root,"TC Camera","Camera",270,20,191,58,()=>SelectPanel(false));
-            eventTab=MakeButton(root,"TC Events","Events",472,20,180,58,()=>SelectPanel(true));
-            controlsButton=MakeButton(root,"TC Controls","Controls",663,20,220,58,ShowControls);
-            MakeButton(root,"TC Defaults","Reset defaults",896,20,234,58,Defaults);
-            MakeButton(root,"TC Back","Back",1146,20,159,58,Back);
-            save=MakeButton(root,"TC Save","Save settings",1321,20,251,58,Save,true);
-            cameraPanel=content=Node(root,"Camera and shortcuts",0,0,1600,910);
-            Column(28,"CAMERA");
-            Choice(0,"Start mode","Start mode");
-            Choice(1,"Angle","Starting angle");
-            Choice(2,"Display","Display");
-            Choice(3,"Cockpit","Pod in cockpit");
-            Choice(4,"Clean","Clean full screen");
-            Choice(5,"Feedback","Shortcut feedback");
-            Column(549,"TIMING AND WINDOW");
-            Range(6,"Preview","Launch preview",190,.25f);
-            Range(9,"Impact","Manual impact hold",297,.05f);
-            Range(10,"Timeout","Missile timeout",404,1f);
-            Range(7,"Width","Window width",511,.01f);
-            Range(8,"Margin","Top margin",618,.005f);
-            if(original){
-                gridText=MakeButton(content,"TC Grid","",573,719,454,50,()=>{grid=!grid;Refresh();})
-                    .GetComponentInChildren<TMP_Text>();
-            }else Text(content,owner.OnGrid?"Placement follows the Flightview grid.":"Window size follows the 3:2 display.",573,715,454,46,23,Soft);
-            Column(1070,"KEYBOARD SHORTCUTS");
-            Binding(0,"Display");Binding(1,"Mode");Binding(2,"Angle");
-            Binding(3,"Slow motion");Binding(4,"Stop");Binding(5,"Cockpit pod");
-            eventPanel=content=Node(root,"Event choices",0,0,1600,910);
-            Column(28,"AUTO EVENTS");
-            Choice(Launch,"Launch","Weapon view");
-            Choice(Guns,"Guns","Guns and cannons");
-            Choice(Missiles,"Missiles","Missiles and rockets");
-            Choice(Bombs,"Bombs","Bombs");
-            Choice(Nuclear,"Nuclear","Nuclear weapons");
-            Choice(Objectives,"Objectives","Objectives");
-            Column(549,"EVENT TIMING");
-            Range(Lead,"Lead","Before impact",190,.25f);
-            Range(After,"After","After impact",297,.25f);
-            Range(NuclearLead,"NuclearLead","Before detonation",404,.25f);
-            Range(NuclearAfter,"NuclearAfter","After detonation",511,.25f);
-            Range(ObjectiveSeconds,"ObjectiveSeconds","Objective view",618,.25f);
-            Text(content,"These times follow game speed.",573,715,454,46,23,Soft);
-            Column(1070,"AUTO PIP");
-            weaponNote=Note(195,"Your weapons");
-            nuclearNote=Note(399,"Nuclear detonations");
-            objectiveNote=Note(596,"Mission objectives");
-            status=Text(root,"",28,802,1544,47,24,Cyan);
-            help=Text(root,"",28,850,1544,42,23,Soft);
-        }
-        TMP_Text Note(int y,string title)
-        {
-            Text(content,title,1094,y,454,44,26,Color.white);
-            return Text(content,"",1094,y+51,454,135,23,Soft,TextAlignmentOptions.TopLeft);
-        }
-        void SelectPanel(bool events)
-        {
-            cameraPanel.gameObject.SetActive(!events);
-            eventPanel.gameObject.SetActive(events);
-            var palette=cameraTab.colors;
-            palette.normalColor=events?Control:Blue;cameraTab.colors=palette;
-            palette.normalColor=events?Blue:Control;eventTab.colors=palette;
-            Refresh();
-            if(events)labels[Launch].GetComponentInParent<Button>().Select();
-            else first.Select();
-        }
-
-        internal bool OpenFromTab()
-        {
-            if(editing)return true;
-            if(!page || !page.isActiveAndEnabled)return false;
-            Open();
-            return editing;
-        }
-        internal void ReturnToLayout()
-        {
-            if(editor && editing)Close();
-        }
-        void Open()
-        {
-            if(!owner || !owner.isActiveAndEnabled || editing)return;
             draft=Array.ConvertAll(entries,e=>e.BoxedValue);
-            gridAtOpen=grid=owner.OnGrid;
-            if(original){
-                var session=HarmonyLib.AccessTools.Field(page.GetType(),"Session").GetValue(page);
-                var field=HarmonyLib.AccessTools.Field(session.GetType(),"Draft");
-                var layout=field!=null?field.GetValue(session):HarmonyLib.AccessTools.Property(session.GetType(),"Draft").GetValue(session,null);
-                gridAtOpen=grid=(bool)HarmonyLib.AccessTools.Property(layout.GetType(),"TraceEnabled").GetValue(layout,null);
-            }
-            if(editor){
-                returnTo=editor.gameObject.activeSelf?editor:page.transform.Find("Flightview controls") as RectTransform;
-                if(!returnTo || !returnTo.gameObject.activeSelf)return;
-            }
-            owner.BeginOptions(this);
-            editing=true;
-            if(editor){
-                page.enabled=false;
-                returnTo.gameObject.SetActive(false);
-            }
-            gameObject.SetActive(true);Fit();
-            SelectPanel(false);
-        }
-        void Fit()
-        {
-            if(!root)return;
-            var rect=((RectTransform)root.parent).rect;
-            float scale=Mathf.Min(rect.width/1600,rect.height/910);
-            if(scale>0)root.localScale=new Vector3(scale,scale,1);
-        }
-        void OnRectTransformDimensionsChange(){Fit();}
-        void Back()
-        {
-            if(editor){Close();return;}
-            var menu=GetComponentInParent<SettingsMenu>();
-            if(menu)menu.CloseSettingsMenu();
-        }
-        void Close()
-        {
-            if(!editing)return;
-            editing=false;
-            if(owner)owner.EndOptions(this);
-            if(returnTo)returnTo.gameObject.SetActive(true);
-            if(page && editor)page.enabled=true;
-            if(gameObject.activeSelf)gameObject.SetActive(false);
-            if(launch && launch.isActiveAndEnabled)launch.Select();
-        }
-        void OnDisable()
-        {
-            // The game's own Back button or another tab destroys this page.
-            // Do not activate children while the parent is shutting down.
-            if(editing && owner)owner.EndOptions(this);
-            editing=false;
-        }
-        internal void Detach()
-        {
-            Close();
-            if(original)original.gameObject.SetActive(true);
-            if(launch)Destroy(launch.gameObject);
-            Destroy(gameObject);
+            legacyGrid=initialGrid;
         }
         void Defaults()
         {
             draft=Array.ConvertAll(entries,e=>e.DefaultValue);
-            grid=!original && owner.OnGrid;
-            Refresh();
+            if(original)legacyGrid=false;
         }
         void Save()
         {
-            if(!owner.Apply(entries,draft)){
-                status.text="Could not save. Your changes are still here.";
-                return;
-            }
-            if(!editor){
-                Refresh();
-                status.text="Settings saved. Start mode applies to your next aircraft.";
-                return;
-            }
-            if(original && grid!=gridAtOpen)original.onClick.Invoke();
-            Close();
+            if(!owner || !owner.Apply(entries,draft))throw new InvalidOperationException("TracerCam settings could not be written.");
+            if(original && legacyGrid!=initialGrid){original.onClick.Invoke();initialGrid=legacyGrid;}
+            Reload();
         }
-        string Duration(int id){return ((float)draft[id]).ToString("0.##")+" s";}
-        string Timing(int before,int after)
+        internal static CameraOptions Embed(Director d,MenuSection section)
         {
-            if((float)draft[before]==0 && (float)draft[after]==0)return "No impact view at zero duration.";
-            if((float)draft[before]==0)return "At impact for "+Duration(after)+".";
-            if((float)draft[after]==0)return "Up to "+Duration(before)+" before impact.";
-            return Duration(before)+" before, "+Duration(after)+" after.";
+            var options=section.Root.gameObject.AddComponent<CameraOptions>();
+            options.owner=d;options.section=section;
+            options.entries=d.Options();
+            options.Reload();
+            options.Build();
+            section.Bind(options.Dirty,options.Save,options.Reload,options.Defaults,options.Refresh);
+            return options;
         }
-        void RefreshEvents()
+        internal static CameraOptions Create(Director d,MonoBehaviour host,RectTransform sheet)
         {
-            bool launch=(bool)draft[Launch];
-            labels[Launch].text=launch?"Launch and impact":"Impact only";
-            for(int i=Guns;i<=Objectives;i++)labels[i].text=(bool)draft[i]?"On":"Off";
-            for(int i=Lead;i<=ObjectiveSeconds;i++){
-                sliders[i].SetValueWithoutNotify((float)draft[i]);
-                labels[i].text=Duration(i);
+            var face=sheet?sheet.GetComponentInChildren<TMP_Text>(true).font:((NativeOptions)host).Face;
+            var hub=OptionsHub.Create((RectTransform)host.transform,face,"TracerCam");
+            hub.gameObject.SetActive(false);
+            var options=Embed(d,hub.Add("TracerCam"));
+            options.standalone=hub;options.editor=sheet;options.page=host;
+            hub.Controls(d.Shortcuts);
+            if(sheet)options.ConnectLegacy(sheet,face);
+            hub.Finish();
+            return options;
+        }
+        // Keep the return route for an older Flightview without the shared tabs.
+        void ConnectLegacy(RectTransform sheet,TMP_FontAsset font)
+        {
+            var old=sheet.Find("TracerCam") as RectTransform;
+            if(old && owner.HasGrid)original=old.GetComponent<Button>();
+            var pos=original?old.anchoredPosition:new Vector2(868,-20);
+            var size=original?old.sizeDelta:new Vector2(138,50);
+            launch=MenuKit.Button(sheet,font,"TracerCam settings","TracerCam",pos.x,-pos.y,size.x,size.y,()=>OpenFromTab(),true);
+            if(original)old.gameObject.SetActive(false);
+            MenuKit.Button(standalone.transform.Find("Sections"),font,"TC Back","Back to layout",1240,15,330,61,
+                ()=>{if(standalone.AllowExit(null,ReturnToLayout))ReturnToLayout();});
+        }
+        internal bool OpenFromTab()
+        {
+            if(!standalone || !page || !owner || !owner.isActiveAndEnabled)return false;
+            if(standalone.gameObject.activeSelf)return true;
+            if(!page.isActiveAndEnabled)return false;
+            initialGrid=legacyGrid=owner.OnGrid;
+            if(original){
+                var session=HarmonyLib.AccessTools.Field(page.GetType(),"Session").GetValue(page);
+                var field=HarmonyLib.AccessTools.Field(session.GetType(),"Draft");
+                var layout=field!=null?field.GetValue(session):HarmonyLib.AccessTools.Property(session.GetType(),"Draft").GetValue(session,null);
+                initialGrid=legacyGrid=(bool)HarmonyLib.AccessTools.Property(layout.GetType(),"TraceEnabled").GetValue(layout,null);
             }
-            bool weapons=(bool)draft[Guns] || (bool)draft[Missiles] || (bool)draft[Bombs];
-            weaponNote.text=weapons?
-                (launch?"Show launch and final approach.":"Track the final approach.")+"\n"+
-                Timing(Lead,After)+"\nNearby hits share one view.":
-                "All conventional weapons are off.";
-            nuclearNote.text=(bool)draft[Nuclear]?
-                "Watch detonations on either side.\n"+Timing(NuclearLead,NuclearAfter):
-                "Nuclear views are off.";
-            objectiveNote.text=(bool)draft[Objectives]?
-                "Show a new mission target or\nroute step for "+Duration(ObjectiveSeconds)+".":
-                "Objective views are off.";
+            if(editor){editor.gameObject.SetActive(false);page.enabled=false;}
+            standalone.gameObject.SetActive(true);
+            standalone.Open("TracerCam");
+            Refresh();
+            return true;
+        }
+        internal void ReturnToLayout()
+        {
+            if(!standalone || !editor || !standalone.gameObject.activeSelf)return;
+            standalone.gameObject.SetActive(false);
+            editor.gameObject.SetActive(true);
+            if(page)page.enabled=true;
+            if(launch)launch.Select();
+        }
+        void OnEnable(){if(owner)owner.BeginOptions(this);}
+        void OnDisable()
+        {
+            running=false;
+            if(playing && play && playhead)Playback(false);
+            if(owner)owner.EndOptions(this);
+        }
+        internal void Detach()
+        {
+            ReturnToLayout();
+            if(original)original.gameObject.SetActive(true);
+            if(launch)Destroy(launch.gameObject);
+            if(standalone)Destroy(standalone.gameObject);
+        }
+        void Build()
+        {
+            BuildPreview();
+            section.Panel("Camera settings",784,0,788,778);
+            string[] names={"Camera","Events","Timing","Timeline"};
+            int[] order={0,2,3,1};
+            for(int i=0;i<tabs.Length;i++){
+                int index=i;
+                tabs[i]=section.Button("TC "+names[i],names[i],806+order[i]*188,20,180,58,()=>{
+                    group=index;onLanding=false;Refresh();
+                });
+                groups[i]=section.Group("TC "+names[i]+" panel",806,90,744,676);
+            }
+            BuildTimeline();
+            var c=groups[0];
+            Choice(c,StartMode,"Start mode","Startup mode",0);
+            Choice(c,Angle,"Angle","Weapon camera angle",58);
+            Choice(c,Inset,"Display","Camera display",116);
+            Choice(c,Pod,"Cockpit","Cockpit target preview",174);
+            Choice(c,Clean,"Clean","Hide HUD in full screen",232);
+            Choice(c,Feedback,"Feedback","Show shortcut feedback",290);
+            landingButton=c.Button("TC Landing","Landing camera",0,350,314,54,()=>{
+                onLanding=true;Refresh();choices[Vertical].Select();
+            });
+            landingSummary=c.Text("",330,350,414,54,25,MenuKit.Muted,TextAlignmentOptions.Right);
+            placement=c.Text("",0,412,202,54,25,MenuKit.Accent);
+            useGrid=c.Button("TC Grid","Place on HUD grid",212,412,288,54,()=>{
+                if(Linked)((Action<bool>)section.Port["UseGrid"])(!Gridded);
+                else legacyGrid=!legacyGrid;
+                Edit();
+            });
+            place=c.Button("TC Place","Position on HUD",510,412,234,54,()=>((Action)section.Port["Position"])());
+            Range(c,Width,"Width","Window width",478,.01f);
+            Range(c,Margin,"Margin","Top margin",572,.005f);
+            landing=section.Group("TC Landing panel",806,90,744,676);
+            landing.Text("Landing camera",0,0,464,58,30,MenuKit.Accent);
+            landing.Button("TC Back to camera","Back to camera",478,0,266,58,()=>{
+                onLanding=false;Refresh();landingButton.Select();
+            });
+            landing.Text("In Auto, show the landing view until touchdown.",0,78,744,48,25,MenuKit.Muted);
+            Choice(landing,Vertical,"Vertical","VTOLs and helicopters",152);
+            Choice(landing,Other,"Other","Other aircraft",224);
+            Choice(landing,CockpitLanding,"Cockpit landing","Also show in cockpit",296);
+            landing.Text("Nuclear Option",0,398,744,56,28,MenuKit.Accent);
+            landingHint=landing.Text("",0,458,744,108,25,Color.white);
+            landing.Text("These switches only affect TracerCam.",0,596,744,56,24,MenuKit.Muted);
+            var events=groups[1];
+            events.Text("When to show the camera",0,0,740,56,29,MenuKit.Accent);
+            events.Button("TC Edit timeline","Choose camera scenes",0,64,744,54,OpenTimeline);
+            Choice(events,Guns,"Guns","Guns and tracers",136);
+            Choice(events,Missiles,"Missiles","Missiles and rockets",208);
+            Choice(events,Bombs,"Bombs","Bombs",280);
+            Choice(events,Nuclear,"Nuclear","Nuclear detonations",352);
+            Choice(events,Objectives,"Objectives","Show new objectives",424);
+            events.Text("These events open the camera in Auto mode.",0,534,740,48,26,MenuKit.Muted);
+            events.Button("TC Edit timing","Adjust timing",0,600,320,56,()=>{group=2;Refresh();});
+            var t=groups[2];
+            Range(t,TargetSeconds,"Target preview","Target preview",0,.25f);
+            Range(t,Preview,"Preview","Launch view duration",70,.05f);
+            Range(t,Lead,"Lead","Before impact",140,.25f);
+            Range(t,After,"After","After impact",210,.25f);
+            Range(t,NuclearLead,"Nuclear lead","Before nuclear blast",280,.25f);
+            Range(t,NuclearAfter,"Nuclear hold","After nuclear blast",350,.25f);
+            Range(t,ObjectiveSeconds,"Objective duration","Time on new objectives",420,.25f);
+            t.Text("Full screen or Missiles, Guns and Impacts",0,490,744,44,28,MenuKit.Accent);
+            Range(t,Hold,"Impact","Time after impact",536,.05f);
+            Range(t,Timeout,"Timeout","Max missile tracking time",606,1f);
+        }
+        void Choice(MenuSection s,int index,string id,string label,float y)
+        {
+            s.Text(label,0,y,421,54,26,Color.white);
+            choices[index]=s.Button("TC "+id,"",430,y,314,54,()=>{
+                if(index==StartMode)draft[index]=(Director.Mode)(((int)(Director.Mode)draft[index]+1)%5);
+                else if(index==Angle)draft[index]=(Director.Angle)(((int)(Director.Angle)draft[index]+1)%3);
+                else draft[index]=!IsOn(index);
+                Edit();
+            });
+        }
+        void Range(MenuSection s,int index,string id,string label,float y,float step)
+        {
+            bool timing=s==groups[2];
+            int line=timing?30:36;
+            s.Text(label,0,y,452,line,25,Color.white);
+            labels[index]=s.Text("",460,y,284,line,25,MenuKit.Accent,TextAlignmentOptions.Right);
+            var slider=sliders[index]=MenuKit.Track(s.Root,"TC "+id,0,y+(timing?22:35),744);
+            var bounds=(AcceptableValueRange<float>)entries[index].Description.AcceptableValues;
+            slider.minValue=bounds.MinValue;slider.maxValue=bounds.MaxValue;
+            slider.onValueChanged.AddListener(value=>{
+                draft[index]=Mathf.Clamp(Mathf.Round(value/step)*step,slider.minValue,slider.maxValue);
+                if(index==Lead || index==After)sample=0;
+                if(index==NuclearLead || index==NuclearAfter)sample=1;
+                if(index==ObjectiveSeconds)sample=2;
+                Edit();
+            });
+        }
+        void Edit(){Refresh();section.Changed();}
+        string Value(int i)
+        {
+            if(i==StartMode || i==Angle || i==Side)return draft[i].ToString();
+            if(i==Inset)return IsOn(i)?"Window":"Full screen";
+            if(choices[i])return IsOn(i)?"On":"Off";
+            float f=ValueAt(i);
+            if(i==Width || i==Margin)return (100*f).ToString("0.#")+"%";
+            if(i==TargetSeconds && f==0)return "Off";
+            if(i==Hold && f==0)return "Skip";
+            return f.ToString("0.##")+(i==TargetSeconds || i==Hold || i==Timeout?" s real time":" s game time");
         }
         void Refresh()
         {
-            labels[0].text=draft[0].ToString();labels[1].text=draft[1].ToString();
-            labels[2].text=(bool)draft[2]?"PIP window":"Full screen";
-            for(int i=3;i<6;i++)labels[i].text=(bool)draft[i]?"On":"Off";
-            for(int i=6;i<11;i++){
-                float v=(float)draft[i];
-                var s=sliders[i];
-                s.SetValueWithoutNotify(v);
-                bool percent=i==7 || i==8;
-                s.interactable=!percent || !grid;
-                labels[i].text=percent?(grid?"HUD grid":(v*100).ToString("0.#")+"%"):
-                    v>0?v.ToString("0.##")+" s":i==6?"Full shot":"Skip";
+            for(int i=0;i<tabs.Length;i++){
+                MenuKit.Choose(tabs[i],group==i);
+                groups[i].Root.gameObject.SetActive(group==i && !onLanding);
             }
-            RefreshEvents();
-            if(gridText)gridText.text=grid?"Use Flightview grid   On":"Use Flightview grid   Off";
-            ShowKeys();
-            help.text=eventPanel.gameObject.activeSelf?
-                "Before impact is an estimate. Set it to zero to start at impact. Back discards unsaved changes.":
-                "Use Controls to change keyboard, mouse, gamepad and joystick bindings. Back discards unsaved camera changes.";
-            status.text=eventPanel.gameObject.activeSelf?
-                "Events apply to Auto in the PIP window. Use Camera to change the start mode and display.":
-                grid && !original?"Flightview controls window size and position. Edit the grid under Flightview > TracerCam.":
-                grid?"The 3:2 window fits inside the grid panel. Use Save layout in Flightview to keep grid changes.":
-                gridAtOpen?"After saving settings, use Save layout in Flightview to turn off grid placement.":
-                "Start mode applies to your next aircraft. Hiding the cockpit pod keeps event views visible.";
+            landing.Root.gameObject.SetActive(onLanding);
+            landingSummary.text=IsOn(Vertical)?(IsOn(Other)?"All aircraft":"VTOLs and helicopters"):
+                (IsOn(Other)?"Other aircraft only":"Off");
+            landingHint.text=PlayerSettings.landingCam==0 ?
+                "Turn on the landing camera in Nuclear Option\nto see the live video." :
+                PlayerSettings.landingCam==1 ?
+                "The game allows VTOLs and helicopters.\nChoose all aircraft in the game’s settings\nto include the other types." :
+                "All aircraft can show the landing view with\na working camera and the landing gear down.";
+            bool grid=Gridded;
+            bool window=IsOn(Inset);
+            for(int i=0;i<entries.Length;i++){
+                if(choices[i]){
+                    MenuKit.Caption(choices[i]).text=Value(i);
+                    MenuKit.Choose(choices[i],i>Angle && i!=Side && IsOn(i));
+                }else if(sliders[i]){
+                    bool sized=i==Width || i==Margin;
+                    sliders[i].interactable=!sized || (window && !grid);
+                    sliders[i].SetValueWithoutNotify(ValueAt(i));
+                    labels[i].text=sliders[i].interactable?Value(i):window?"HUD grid":"Full screen";
+                }
+            }
+            placement.text=window?grid?"HUD grid":"Corner":"Full screen";
+            useGrid.gameObject.SetActive(Linked || original);
+            MenuKit.Caption(useGrid).text=grid?"Use corner position":"Place on HUD grid";
+            MenuKit.Choose(useGrid,false,window);
+            place.gameObject.SetActive(Linked);
+            MenuKit.Choose(place,false,window);
+            bool editing=group==Timeline && !onLanding;
+            previewPanel.Root.gameObject.SetActive(!editing);
+            boardPanel.Root.gameObject.SetActive(editing);
+            if(editing){Playback(false);RefreshTimeline();}
+            else{running=false;DrawPreview();}
         }
     }
 }

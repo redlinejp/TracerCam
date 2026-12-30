@@ -17,8 +17,10 @@ namespace TracerCam
             public bool nuclear, bomb, gun, automatic;
             public float height, timer, armDelay;
             public Vector3 direction;
-            public float checkAt, expected;
-            public GlobalPosition forecast;
+            public bool pilot,hasPrediction,checkingJump,approaching;
+            public float checkAt, expected, predictedAt;
+            public float group, side;
+            public GlobalPosition forecast,possible;
         }
 
         readonly List<Watch> stores=new List<Watch>(32);
@@ -26,6 +28,32 @@ namespace TracerCam
         Aircraft watching;
         bool scannedNuclear;
         float linkedUntil;
+        struct ReleaseGroup
+        {
+            public float first,last,side,realStart;
+            public bool impact,leftLaunch;
+        }
+        ReleaseGroup gunBurst,salvo;
+        void BeginGroup(ref Watch w,ref ReleaseGroup group,Vector3 position)
+        {
+            if(!w.pilot)return;
+            float now=Time.time;
+            // A short pause on the trigger plus the cannon's firing interval
+            // still belongs to one burst. A deliberate second burst can cut in.
+            float gap=w.gun?.5f:.68f;
+            if(group.side==0 || now-group.last>gap){
+                var rig=watching.transform;
+                group.side=Vector3.Dot(position-rig.position,rig.right)<0?-1:1;
+                group.first=now;
+                group.realStart=Time.unscaledTime;
+                group.impact=group.leftLaunch=false;
+                // The target feed belongs to the pick, never the post-hit view.
+                pod.Close();
+            }
+            group.last=now;
+            w.group=group.first;
+            w.side=group.side;
+        }
         static readonly FieldInfo turretManual=AccessTools.Field(typeof(Turret),"manual");
         static readonly FieldInfo bombHeight=AccessTools.Field(typeof(OpticalSeekerBomb),"altitudeFuseHeight");
         static readonly FieldInfo bombDelay=AccessTools.Field(typeof(OpticalSeekerBomb),"armDelay");
@@ -41,6 +69,7 @@ namespace TracerCam
         {
             stores.Clear(); rounds.Clear();
             watching=null; scannedNuclear=false; linkedUntil=0;
+            gunBurst=salvo=default(ReleaseGroup);
         }
         void WatchPilot(Aircraft ac)
         {
@@ -67,17 +96,18 @@ namespace TracerCam
             return gun && selected!=null && !selected.Weapons.Contains(gun) &&
                 Time.time>=linkedUntil && CombatHUD.i && CombatHUD.i.turretAutoControl;
         }
-        bool RegisterBullet(Unit owner,BulletSim.Bullet b,BulletSim sim,Gun gun)
+        void RegisterBullet(Unit owner,BulletSim.Bullet b,BulletSim sim,Gun gun)
         {
             var ac=owner as Aircraft;
             if(!ac || !showGuns.Value || GameManager.gameState!=GameState.SinglePlayer ||
-               !GameManager.IsLocalAircraft(ac))return false;
+               !GameManager.IsLocalAircraft(ac))return;
             WatchPilot(ac);
             var w=new Watch{bullet=b,gun=true,info=gun?gun.info:null,
                 automatic=Automatic(ac,sim,gun),direction=b.velocity.normalized};
-            if(BulletEnded(w))return false; // AddBullet already traced the first tick.
+            w.pilot=!w.automatic;
+            BeginGroup(ref w,ref gunBurst,b.position.ToLocalPosition());
+            if(BulletEnded(w))return; // AddBullet already traced the first tick.
             rounds.Add(w);
-            return !w.automatic;
         }
         bool BulletEnded(Watch w)
         {
@@ -87,8 +117,11 @@ namespace TracerCam
             // ordinary lifetime or low-speed expiry, including a spent tracer.
             bool proximity=b.proximityFuse && b.destructTimer>0 && w.info &&
                 b.velocity.sqrMagnitude>=.02f*w.info.muzzleVelocity*w.info.muzzleVelocity;
-            if(showGuns.Value && (b.impacted || proximity))
-                Arrived(b,b.position.ToLocalPosition(),w.direction,false,true,w.automatic);
+            if(showGuns.Value && (b.impacted || proximity)){
+                if(w.pilot && w.group==gunBurst.first && showImpact.Value && afterSeconds.Value>0)
+                    gunBurst.impact=true;
+                Arrived(b,b.position.ToLocalPosition(),w.direction,false,true,w.automatic,false,w.group);
+            }
             return true;
         }
         static void BulletsAdvanced(Unit ___owner)
@@ -118,23 +151,23 @@ namespace TracerCam
             for(int i=stores.Count-1;i>=0;i--)if(stores[i].store==m)return i;
             return -1;
         }
-        bool RegisterMissile(Missile m)
+        void RegisterMissile(Missile m,bool existing=false)
         {
-            if(!m || m.disabled || GameManager.gameState!=GameState.SinglePlayer)return false;
+            if(!m || m.disabled || GameManager.gameState!=GameState.SinglePlayer)return;
             var info=m.GetWeaponInfo();
-            if(!info)return false;
+            if(!info)return;
             // The parent dispenser is still the owner here. The game reparents
             // submunitions to the launching aircraft on the next fixed update.
             var parent=m.owner as Missile;
             Unit owner=parent?parent.owner:m.owner;
             Aircraft ac;
             if(!GameManager.GetLocalAircraft(out ac) || !ac || ac.disabled ||
-               (!info.nuclear && owner!=ac))return false;
+               (!info.nuclear && owner!=ac))return;
             var w=new Watch{store=m,info=info,nuclear=info.nuclear,gun=info.gun,
                 bomb=info.bomb || info.glideBomb || parent,direction=m.transform.forward};
-            if(!EnabledFor(w))return false;
+            if(!EnabledFor(w))return;
             WatchPilot(ac);
-            if(StoreIndex(m)>=0)return false;
+            if(StoreIndex(m)>=0)return;
             // The sight's aim height and the actual fuse can differ. Read the
             // native seeker settings once, leaving all arming decisions to it.
             if(w.bomb){
@@ -149,8 +182,9 @@ namespace TracerCam
                 var optical=m.GetComponent<OpticalSeeker>();
                 if(optical && opticalTimer!=null)w.timer=(float)opticalTimer.GetValue(optical);
             }
+            w.pilot=owner==ac && !parent && !existing;
+            BeginGroup(ref w,ref salvo,m.transform.position);
             stores.Add(w);
-            return !w.nuclear && !parent && owner==ac;
         }
         void Detonating(Missile m)
         {
@@ -166,7 +200,7 @@ namespace TracerCam
             var w=stores[i];
             RemoveWatch(stores,i);
             if(!EnabledFor(w) || !m.IsArmed() || !watching || !GameManager.IsLocalAircraft(watching))return;
-            Arrived(m,m.transform.position,w.direction,w.nuclear,w.gun,w.automatic);
+            Arrived(m,m.transform.position,w.direction,w.nuclear,w.gun,w.automatic,w.bomb);
         }
         void TrackWeapons(Aircraft ac)
         {
@@ -179,7 +213,7 @@ namespace TracerCam
                     var m=units[i] as Missile;
                     if(!m || m.disabled || !m.isActiveAndEnabled)continue;
                     var info=m.GetWeaponInfo();
-                    if(info && info.nuclear)RegisterMissile(m);
+                    if(info && info.nuclear)RegisterMissile(m,true);
                 }
             }
             scannedNuclear=showNuclear.Value;
@@ -198,27 +232,93 @@ namespace TracerCam
                 rounds[i]=w;
             }
         }
+        // A single hit on a passing collider or a missed terrain tile must
+        // not move an established shot. Accept a real change of course after
+        // two consistent predictions. A native detonation bypasses this filter.
+        static bool Plausible(ref Watch w,Vector3 hit,float now)
+        {
+            if(hit.y<Datum.LocalSeaY-1 || (w.store && hit.y<SurfaceY(hit)-1))return false;
+            float tolerance=12+Mathf.Clamp(now-w.predictedAt,0,.2f)*120;
+            if(w.hasPrediction && (hit-w.forecast.ToLocalPosition()).sqrMagnitude>tolerance*tolerance &&
+               (!w.checkingJump || (hit-w.possible.ToLocalPosition()).sqrMagnitude>tolerance*tolerance)){
+                w.checkingJump=true;
+                w.possible=hit.ToGlobalPosition();
+                return false;
+            }
+            w.checkingJump=false;
+            return true;
+        }
         void Track(ref Watch w,Vector3 p,Vector3 v)
         {
             if(v.sqrMagnitude>1)w.direction=v.normalized;
-            float lead=w.nuclear?nuclearLead.Value:leadSeconds.Value;
-            if(lead<=0)return;
+            float lead=w.nuclear?nuclearLead.Value:showImpact.Value?leadSeconds.Value:0;
             float now=Time.time;
-            if(now>=w.checkAt){
+            // A round can still overlap the pylon, muzzle or a sibling store
+            // during separation. Do not cut to an impact beside the aircraft.
+            // Real hit notifications still take effect on the very first tick.
+            if(lead>0 && now>=w.checkAt && (!w.store || !w.pilot || w.store.timeSinceSpawn>=.18f)){
                 Vector3 hit;
                 float time=Forecast(w,p,v,lead,out hit);
-                w.expected=now+time;
-                w.forecast=hit.ToGlobalPosition();
-                // Limit physics queries during long bursts. Keep passing the
-                // live projectile to the director every render frame.
-                w.checkAt=now+Mathf.Min(lead*.25f,time<=lead?.04f:.1f);
+                if(time>=0 && time<=lead && Plausible(ref w,hit,now)){
+                    w.hasPrediction=true;
+                    w.predictedAt=now;
+                    w.expected=now+time;
+                    w.forecast=hit.ToGlobalPosition();
+                }
+                // A missed ray on a ridge or a steering correction must not
+                // close the panel. Only a live round can use this short grace.
+                else if(w.hasPrediction && now-w.predictedAt>.36f && (w.expected-now>.45f || now-w.expected>.30f)){
+                    w.hasPrediction=w.checkingJump=false;
+                    // A sustained miss returns to tracking the projectile.
+                    // Don't bounce straight back on the next physics tick.
+                    w.checkAt=now+.32f;
+                }
+                if(w.checkAt<=now)w.checkAt=now+Mathf.Min(lead*.25f,w.hasPrediction?.035f:.10f);
             }
-            float eta=w.expected-now;
-            if(eta<=lead)
-                Approach(w.store?(object)w.store:w.bullet,p,w.direction,Mathf.Max(0,eta),
-                    w.nuclear,w.gun,w.automatic,w.forecast.ToLocalPosition());
+            float eta=w.hasPrediction && lead>0?Mathf.Max(0,w.expected-now):float.PositiveInfinity;
+            float elapsed=w.pilot?now-w.group:0;
+            // Once this burst has hit, stay with the impact. A stray tracer
+            // cannot rewind the same sequence or take over the next burst.
+            // Other approaching hits still contribute to the impact framing.
+            bool follow=w.pilot && (!w.gun || (w.group==gunBurst.first && !gunBurst.impact));
+            // The ETA can lengthen or disappear. Never replay the launch of
+            // a group that has already advanced to the weapon or its approach.
+            var group=w.gun?gunBurst:salvo;
+            bool allowLaunch=follow && showLaunch.Value && w.group==group.first && !group.leftLaunch;
+            float pace=elapsed>.01f?Mathf.Clamp01((Time.unscaledTime-group.realStart)/elapsed):1;
+            var stage=w.approaching && w.hasPrediction && lead>0?CameraScene.Approach:
+                ShotPlan.Choose(elapsed,eta,allowLaunch,follow && showFlight.Value,
+                    w.nuclear || showImpact.Value,launchSeconds.Value,lead,pace);
+            w.approaching=stage==CameraScene.Approach;
+            if(allowLaunch && (stage==CameraScene.Flight || stage==CameraScene.Approach)){
+                if(w.gun)gunBurst.leftLaunch=true;
+                else salvo.leftLaunch=true;
+            }
+            if(stage==CameraScene.None)return;
+            bool tracer=w.bullet!=null && w.bullet.tracer;
+            if(w.bullet!=null && stage==CameraScene.Flight){
+                if(tracer && (w.bullet.tracer.transform.position-p).sqrMagnitude<2500)
+                    p=w.bullet.tracer.transform.position;
+                else p+=v*Mathf.Clamp(Time.time-Time.fixedTime,0,Time.fixedDeltaTime);
+            }
+            bool atomic=w.nuclear && stage==CameraScene.Approach;
+            inbound.Add(new Candidate{
+                id=w.store?(object)w.store:w.bullet,position=p,direction=w.direction,gun=w.gun,tracer=tracer,
+                eta=eta,forecast=stage==CameraScene.Approach?w.forecast.ToLocalPosition():p,
+                step=stage,rank=atomic?4:w.automatic?1:3,started=w.group,elapsed=elapsed,side=w.side
+            });
         }
-        static float Forecast(Watch w,Vector3 p,Vector3 v,float horizon,out Vector3 hit)
+        // A following rocket's camera ray can intersect the rocket ahead
+        // in the same salvo. Only the game decides actual collisions.
+        bool SameRelease(float group,Rigidbody body)
+        {
+            for(int i=0;i<stores.Count;i++){
+                var other=stores[i];
+                if(other.pilot && other.group==group && other.store && other.store.rb==body)return true;
+            }
+            return false;
+        }
+        float Forecast(Watch w,Vector3 p,Vector3 v,float horizon,out Vector3 hit)
         {
             hit=p;
             float best=float.PositiveInfinity;
@@ -254,12 +354,24 @@ namespace TracerCam
                 float t=Mathf.Min(start+step,horizon);
                 Vector3 to=p+v*(t/(1+.5f*drag*t))+Physics.gravity*(.5f*gravity*t*t)-offset;
                 float distance=(to-from).magnitude;
-                RaycastHit contact;
                 float fraction=float.PositiveInfinity;
-                if(distance>.001f && Physics.Linecast(from,to,out contact,mask,QueryTriggerInteraction.Ignore) &&
-                   (!m || contact.rigidbody!=m.rb))fraction=contact.distance/distance;
-                if(from.y>=Datum.LocalSeaY && to.y<Datum.LocalSeaY)
-                    fraction=Mathf.Min(fraction,(from.y-Datum.LocalSeaY)/(from.y-to.y));
+                if(distance>.001f){
+                    // A single linecast can stop at the store itself. Search the
+                    // whole segment for the nearest independent contact.
+                    int count=Physics.RaycastNonAlloc(from,(to-from)/distance,hits,distance,mask,QueryTriggerInteraction.Ignore);
+                    for(int i=0;i<count;i++){
+                        var contact=hits[i];
+                        if(m){
+                            var body=contact.rigidbody;
+                            if(body==m.rb || (body && w.pilot && SameRelease(w.group,body)))continue;
+                        }
+                        fraction=Mathf.Min(fraction,contact.distance/distance);
+                    }
+                }
+                if(from.y>=Datum.LocalSeaY && to.y<Datum.LocalSeaY){
+                    float sea=(from.y-Datum.LocalSeaY)/(from.y-to.y);
+                    if(sea<fraction && SurfaceY(Vector3.Lerp(from,to,sea))<=Datum.LocalSeaY+.05f)fraction=sea;
+                }
                 if(fraction<=1){
                     float arrival=start+fraction*(t-start);
                     if(arrival<best){best=arrival;hit=Vector3.Lerp(from,to,fraction)+offset;}

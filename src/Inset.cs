@@ -10,10 +10,10 @@ namespace TracerCam
 {
     public sealed partial class Director
     {
-        ConfigEntry<bool> inset, showCockpitPod;
-        ConfigEntry<float> width, top, preview;
+        ConfigEntry<bool> inset, showCockpitPod, verticalLanding, otherLanding, cockpitLanding;
+        ConfigEntry<float> targetSeconds;
+        ConfigEntry<float> width, top;
         Camera feed;
-        GlobalPosition gunEye;
         RenderTexture picture;
         Rect frame;
         int lastFeed=-1;
@@ -43,9 +43,16 @@ namespace TracerCam
         {
             inset=Config.Bind("Picture in picture","Enabled",true,"Keep the pilot view during shots.");
             showCockpitPod=Config.Bind("Picture in picture","Show pod in cockpit",false,
-                "Show the pod between Auto shots even when the cockpit panel is visible. Weapon shots always appear.");
-            preview=Config.Bind("Picture in picture","Auto shot seconds",3f,new ConfigDescription(
-                "Real seconds before Auto returns to the pod. Zero follows the full shot.",new AcceptableValueRange<float>(0,30)));
+                "Allow timed target previews even when the modeled cockpit display is visible.");
+            targetSeconds=Config.Bind("Picture in picture","Target preview seconds",2f,new ConfigDescription(
+                "Real seconds from the first live image after a manual selection. Zero disables target previews.",
+                new AcceptableValueRange<float>(0,10)));
+            verticalLanding=Config.Bind("Landing camera","VTOLs and helicopters",true,
+                "Show the live landing image on aircraft marked for vertical landing by the game.");
+            otherLanding=Config.Bind("Landing camera","Other aircraft",false,
+                "Show the landing image on other aircraft if Nuclear Option supplies it.");
+            cockpitLanding=Config.Bind("Landing camera","Also show in cockpit",false,
+                "Allow the landing inset alongside the modeled cockpit instrument.");
             width=Config.Bind("Picture in picture","Width",.20f,new ConfigDescription(
                 "Fraction of screen width. Capped at 40% of screen height.",new AcceptableValueRange<float>(.18f,.42f)));
             top=Config.Bind("Picture in picture","Top margin",.105f,new ConfigDescription(
@@ -69,31 +76,20 @@ namespace TracerCam
             particles=null;feedData=null;
             HideInset();
             ReleasePicture();
+            ReleasePrevious();
             if(feed)Destroy(feed.gameObject);
             feed=null;
-            sensor=null;optics=null;forwardMount=null;
         }
         // Use the native display's 3:2 aspect for every view. A cut changes
         // the contents of the panel without shifting the frame or clipping text.
-        const int PanelWidth=3, PanelHeight=2;
+        const int PanelWidth=InsetLayout.Width, PanelHeight=InsetLayout.Height;
         int LayoutInset()
         {
             Rect box;
-            if(TryGrid(out box)){
-                // Use the saved grid center. Fit the complete 3:2 image inside
-                // the editor's slot even if Flightview uses a wider preview.
-                int steps=Mathf.Max(1,Mathf.FloorToInt(Mathf.Min(box.width/3,box.height/2)));
-                int w=steps*PanelWidth,h=steps*PanelHeight;
-                frame=new Rect(Mathf.Round(box.center.x-w*.5f),Mathf.Round(box.center.y-h*.5f),w,h);
-                return Mathf.Min(540/PanelHeight,steps);
-            }
-            int units=Mathf.Clamp(Mathf.RoundToInt(Screen.width*width.Value/PanelWidth),1,
-                Mathf.Max(1,Mathf.FloorToInt(Screen.height*.4f/PanelHeight)));
-            int border=Mathf.Max(6,Mathf.RoundToInt(Screen.height*.018f));
-            frame=new Rect(Screen.width-border-PanelWidth*units,Mathf.Round(Screen.height*top.Value),PanelWidth*units,PanelHeight*units);
-            return Mathf.Min(540/PanelHeight,units);
+            if(!TryGrid(out box))box=default(Rect);
+            return InsetLayout.Fit(Screen.width,Screen.height,width.Value,top.Value,box,out frame);
         }
-        void ShowInset(Camera world,Vector3 position,Quaternion rotation,float lens,Camera pod=null)
+        void ShowInset(Camera world,Vector3 position,Quaternion rotation,float lens)
         {
             // One independent base camera. Do not clone the audio listener, input,
             // HUD, cockpit camera stack, or any gameplay components.
@@ -136,22 +132,19 @@ namespace TracerCam
                 if(!picture.Create())throw new System.InvalidOperationException("Cannot create the inset render target.");
                 feed.targetTexture=picture;
             }
-            feed.cullingMask=pod?pod.cullingMask:world.cullingMask;
-            feed.nearClipPlane=pod?2f:.12f;
-            feed.farClipPlane=pod?pod.farClipPlane:world.farClipPlane;
+            feed.cullingMask=world.cullingMask;
+            feed.nearClipPlane=.12f;
+            feed.farClipPlane=world.farClipPlane;
             feed.transform.SetPositionAndRotation(position,rotation);
-            feed.fieldOfView=pod || eventLens || phase==Phase.Impact?lens:lens*.79f;
+            feed.fieldOfView=eventLens || phase==Phase.Impact?lens:lens*.79f;
             feed.aspect=(float)PanelWidth/PanelHeight;
             feed.ResetWorldToCameraMatrix();
             feed.ResetProjectionMatrix();
             feed.ResetCullingMatrix();
             feed.enabled=true;
-            if(!pod){
-                if(phase==Phase.Gun)gunEye=feed.transform.GlobalPosition();
-                lastFeed=Time.frameCount;
-                lastPod=-1;
-                podPicture=null;
-            }
+            lastFeed=Time.frameCount;
+            lastPod=-1;
+            podPicture=null;
         }
         void DrawInset()
         {
@@ -169,6 +162,7 @@ namespace TracerCam
                 GUI.DrawTexture(new Rect(frame.x-edge,frame.y-edge,frame.width+2*edge,frame.height+2*edge),Texture2D.whiteTexture);
                 GUI.color=Color.white;
                 GUI.DrawTexture(frame,image,ScaleMode.ScaleToFit,false);
+                DrawDissolve();
             }finally{GUI.color=prev;GUI.depth=depth;}
         }
     }

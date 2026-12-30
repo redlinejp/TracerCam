@@ -24,8 +24,7 @@ namespace TracerCam
             foreach(var id in Ids){
                 var file=Active(id);
                 if(file==null || file==self)continue;
-                bool nativeOnly=id==Hud && Active(Target)==null;
-                string action=Conflict(file,key,device,id==Hud && (nativeOnly || Delegated()),nativeOnly);
+                string action=Conflict(file,key,device,id==Hud && (Active(Target)==null || Delegated()));
                 if(action!=null)return (id==Hud?"Flightview":id==Target?"AceTargeting":"TracerCam")+" / "+action;
             }
             return null;
@@ -41,16 +40,15 @@ namespace TracerCam
                 host.Instance.GetType().GetMethod("ConnectControlPageV1")!=null;
         }
 
-        internal static string Conflict(ConfigFile file,KeyboardShortcut key,ControllerButton device,bool skipLegacy,bool nativeOnly=false)
+        internal static string Conflict(ConfigFile file,KeyboardShortcut key,ControllerButton device,bool skipLegacy)
         {
             foreach(var entry in file){
                 string section=entry.Key.Section,action=entry.Key.Key;
                 if(skipLegacy && (action=="Cycle target" || action=="Toggle multi-lock"))continue;
-                if(nativeOnly && action=="Follow temporarily")continue;
                 if(device==null){
                     if(section!="Controls" || key.MainKey==KeyCode.None)continue;
                     var k=entry.Value as ConfigEntry<KeyboardShortcut>;
-                    if(k!=null && ShortcutEditor.SameChord(key,k.Value))return action;
+                    if(k!=null && ShortcutEditor.Overlaps(key,k.Value))return action;
                 }else if(section==FlightShortcuts.Primary || section==FlightShortcuts.Secondary){
                     var b=entry.Value as ConfigEntry<string>;
                     if(b!=null && device.Conflicts(ControllerButton.Read(b.Value)))return action;

@@ -45,11 +45,7 @@ namespace TracerCam
         }
         void FollowRound(BulletSim.Bullet b,float time)
         {
-            // An impact can leave only a very recent trailing tracer. Preserve
-            // the live inset through that handoff within the same burst.
-            if(PodMode && phase==Phase.Gun && lit && b.tracer && shown && burstVisible)
-                started=time;
-            else Cut(time);
+            Cut(time);
             missile=null;round=b;lit=b.tracer;
             phase=Phase.Gun;forward=b.velocity.normalized;
         }
@@ -81,12 +77,10 @@ namespace TracerCam
                 // radius. Hold the previous framing until the new shot is ready.
                 if(shown && (phase==Phase.Missile || phase==Phase.Gun)){pendingLaunch=m;return;}
             }
-            returnAt=0;
             FollowMissile(f);
         }
         void FollowMissile(Flight f)
         {
-            if(f.weapon==pendingLaunch)returnAt=0;
             Cut(f.time);
             round=null;lit=false;missile=f.weapon;pendingLaunch=null;
             phase=Phase.Missile;forward=missile.transform.forward;

@@ -12,7 +12,7 @@ namespace TracerCam
     {
         private static KeyCode[] Modifiers{get{return FlightShortcuts.Modifiers;}}
         private readonly FlightShortcuts live;
-        private Shortcut[] saved;
+        private Shortcut[] saved,beforeSave;
         internal Shortcut[] Items {get;private set;}
         internal string Status {get;private set;}
         internal bool Warning {get;private set;}
@@ -42,9 +42,10 @@ namespace TracerCam
         }
         internal void Revert()
         {
+            beforeSave=null;
             Items=live.Snapshot();
             saved=(Shortcut[])Items.Clone();
-            End("Choose a slot, then press a key, mouse button or controller button.");
+            End("Select a slot to assign or clear an input.");
             // Two independent setups can be installed together later. Show a
             // collision without deleting either player's saved assignment.
             for(int i=0;i<Items.Length;i++){
@@ -62,25 +63,53 @@ namespace TracerCam
                 if(live.Description(i)!=null)Items[i]=new Shortcut{Keyboard=FlightShortcuts.Default(i)};
             End("Defaults selected for this page. Save to apply.");
         }
-        internal void Save()
+        internal Func<KeyboardShortcut,string,string,string> OtherBinding {get;set;}
+        internal string Find(KeyboardShortcut key,string savedButton)
         {
-            if(Listening>=0 || !Dirty)return;
+            var device=string.IsNullOrEmpty(savedButton)?null:ControllerButton.Read(savedButton);
+            for(int i=0;i<Items.Length;i++){
+                if(live.Description(i)==null)continue;
+                if(device==null ? key.MainKey!=KeyCode.None && Overlaps(Items[i].Keyboard,key)
+                    : device.Conflicts(Items[i].Button) || device.Conflicts(Items[i].Alternate))
+                    return FlightShortcuts.Titles[i];
+            }
+            return null;
+        }
+        internal string Validate()
+        {
+            if(Listening>=0)return "Finish binding first.";
+            if(!Dirty)return null;
             // The other page can save its own draft while these changes are pending.
             var now=live.Snapshot();
             for(int i=0;i<Items.Length;i++){
                 if(!now[i].Same(saved[i])){
-                    End("Controls changed elsewhere. Revert to load the current bindings.",true);return;
+                    End("Controls changed elsewhere. Discard to reload.",true);return Status;
                 }
                 if(live.Description(i)==null)continue;
                 for(int col=0;col<3;col++){
                     bool changed=col==0?!SameChord(saved[i].Keyboard,Items[i].Keyboard):
                         !ControllerButton.Same(saved[i].Device(col),Items[i].Device(col));
-                    if(changed && Conflict(i,col,Items[i]))return;
+                    if(changed && Conflict(i,col,Items[i]))return "Resolve the binding conflict.";
                 }
             }
+            return null;
+        }
+        internal void Save()
+        {
+            if(!Dirty || Validate()!=null)return;
             live.Save(Items);
+            beforeSave=saved;
             saved=(Shortcut[])Items.Clone();
             End("Controls saved. The game’s own bindings are unchanged.");
+        }
+        // A later companion can fail after a key moved between modules.
+        // Restore our previous live assignments and keep the draft for retry.
+        internal void UndoSave()
+        {
+            if(beforeSave==null)return;
+            live.Save(beforeSave);
+            saved=beforeSave;beforeSave=null;
+            End("Inputs kept for retry. Save to apply.",true);
         }
         internal void Clear(int index,int column)
         {
@@ -88,14 +117,14 @@ namespace TracerCam
             else Items[index].Keyboard=KeyboardShortcut.Empty;
             End("Cleared "+FlightShortcuts.Titles[index]+". Save to apply.");
         }
-        internal void Cancel(){End("Capture cancelled. Your previous binding is intact.");}
+        internal void Cancel(){End("Cancelled. Previous input kept.");}
 
         internal void Begin(int index,int column,int frame,float time)
         {
             Listening=index; Column=column; pending=KeyCode.None;
             Warning=false; started=frame; deadline=time+12;
-            Status=(column!=0?"Press a gamepad or joystick button.":"Press a key or mouse button. Release a modifier to use it alone.")+
-                "   Esc cancels. Capture ends after 12 seconds.";
+            Status=(column!=0?"Press a gamepad or joystick button.":"Press a key or mouse button.")+
+                "   Esc to cancel. 12 s timeout.";
         }
         internal static string Caption(KeyboardShortcut key)
         {
@@ -131,7 +160,8 @@ namespace TracerCam
         {
             if(Listening<0 || frame<=started)return;
             var input=UnityInput.Current;
-            if(time>=deadline || input.GetKeyDown(KeyCode.Escape)){Cancel();return;}
+            if(time>=deadline){End("Timed out. Previous input kept.");return;}
+            if(input.GetKeyDown(KeyCode.Escape)){Cancel();return;}
             string warning=null;
             var candidate=Items[Listening];
             if(Column!=0)
@@ -147,7 +177,7 @@ namespace TracerCam
             string command=FlightShortcuts.Titles[Listening];
             try{
                 string name=NativeUse(candidate,Column);
-                if(name!=null)warning="Also bound in Nuclear Option to "+name+". Both actions can run. Choose another input or save to keep it.";
+                if(name!=null)warning="Also bound to "+name+" in Nuclear Option. Both actions can run.";
             }
             catch(InvalidOperationException){
                 warning="Check your device assignment in Nuclear Option > Controls before flying.";
@@ -156,7 +186,7 @@ namespace TracerCam
                 warning="The native controls are unavailable. Check for conflicts before saving.";
             }
             Items[Listening]=candidate;
-            End(warning ?? command+" set. Save controls to apply.",warning!=null);
+            End(warning ?? command+" set. Save to apply.",warning!=null);
         }
 
         private bool Conflict(int row,int column,Shortcut candidate)
@@ -166,7 +196,7 @@ namespace TracerCam
             if(key.MainKey==KeyCode.None && button==null)return false;
             for(int i=0;i<Items.Length;i++){
                 if(live.Description(i)==null)continue;
-                bool duplicate=column==0 ? i!=row && SameChord(key,Items[i].Keyboard) :
+                bool duplicate=column==0 ? i!=row && Overlaps(key,Items[i].Keyboard) :
                     ((i!=row || column!=1) && button.Conflicts(Items[i].Button)) ||
                     ((i!=row || column!=2) && button.Conflicts(Items[i].Alternate));
                 if(!duplicate)continue;
@@ -174,9 +204,24 @@ namespace TracerCam
                 return true;
             }
             string other=live.Reserved==null?null:live.Reserved(key,button);
+            if(OtherBinding!=null)other=OtherBinding(key,button==null?null:button.Save(),other);
             if(string.IsNullOrEmpty(other))return false;
-            End("Already used by "+other+". Clear that slot or choose another input.",true);
+            End("Already used by "+other+". Choose another input.",true);
             return true;
+        }
+
+        // Pressing a modifier can start a held action a frame before the main
+        // key. Reject that prefix in either assignment order. Keep equality
+        // separate for unsaved-change detection and config round trips.
+        internal static bool Overlaps(KeyboardShortcut left,KeyboardShortcut right)
+        {
+            if(left.MainKey==KeyCode.None || right.MainKey==KeyCode.None)return false;
+            return SameChord(left,right) || StartsChord(left,right) || StartsChord(right,left);
+        }
+        private static bool StartsChord(KeyboardShortcut first,KeyboardShortcut second)
+        {
+            return Modifier(first.MainKey) && second.Modifiers.Contains(first.MainKey) &&
+                first.Modifiers.All(key=>key==second.MainKey || second.Modifiers.Contains(key));
         }
 
         internal static bool SameChord(KeyboardShortcut left,KeyboardShortcut right)

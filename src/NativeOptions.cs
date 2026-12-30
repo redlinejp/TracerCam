@@ -23,6 +23,7 @@ namespace TracerCam
         void ConnectNative()
         {
             try {
+                MenuGuard.Install(hooks);
                 Hook(typeof(SettingsMenu),"Start","AddNativeTab",false);
                 Hook(typeof(SettingsMenu),"OpenMenu","RouteCameraTab",true);
             } catch(Exception e) {
